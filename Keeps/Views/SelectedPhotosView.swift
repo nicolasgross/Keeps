@@ -5,10 +5,18 @@ import SwiftUI
 struct SelectedPhotosView: View {
     let model: GalleryModel
     @State private var showClearConfirmation = false
+    @State private var viewerShots: [Shot] = []
+    @State private var viewerIndex: Int?
 
     private var selectedShots: [Shot] { model.pickedShotList }
     private var selectedSources: [URL] {
         Array(Set(selectedShots.map(\.source)))
+    }
+
+    /// Card width follows the toolbar thumbnail-size setting, with a floor
+    /// that keeps the per-photo metadata and import menu readable.
+    private var cardWidth: CGFloat {
+        max(CGFloat(model.thumbnailSize), 160)
     }
 
     var body: some View {
@@ -28,6 +36,26 @@ struct SelectedPhotosView: View {
         } message: {
             Text("Remove all \(selectedShots.count) selected photos from the selection? Nothing on your cards or folders will be deleted.")
         }
+        .overlay {
+            if let index = viewerIndex, viewerShots.indices.contains(index) {
+                FullScreenViewer(
+                    model: model,
+                    shots: viewerShots,
+                    index: Binding(
+                        get: { viewerIndex ?? 0 },
+                        set: { viewerIndex = $0 }
+                    ),
+                    onClose: { viewerIndex = nil }
+                )
+            }
+        }
+    }
+
+    private func openViewer(at index: Int) {
+        let shots = selectedShots
+        guard shots.indices.contains(index) else { return }
+        viewerShots = shots
+        viewerIndex = index
     }
 
     // MARK: Header
@@ -66,16 +94,16 @@ struct SelectedPhotosView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 14)], spacing: 14) {
-                    ForEach(selectedShots) { shot in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 14)], spacing: 14) {
+                    ForEach(Array(selectedShots.enumerated()), id: \.element.id) { index, shot in
                         SelectedPhotoCell(
                             model: model,
                             shot: shot,
                             date: model.shotDates[shot.id],
-                            isFolderSource: model.folderSources.contains(shot.source)
-                        ) {
-                            model.togglePick(shot)
-                        }
+                            isFolderSource: model.folderSources.contains(shot.source),
+                            onOpen: { openViewer(at: index) },
+                            onRemove: { model.togglePick(shot) }
+                        )
                     }
                 }
                 .padding(16)
@@ -145,6 +173,7 @@ private struct SelectedPhotoCell: View {
     let shot: Shot
     let date: Date?
     let isFolderSource: Bool
+    let onOpen: () -> Void
     let onRemove: () -> Void
 
     private var kindLabel: String {
@@ -175,6 +204,9 @@ private struct SelectedPhotoCell: View {
                     .foregroundStyle(.white)
                     .padding(6)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
+            .help("Open in full-screen viewer")
             .overlay(alignment: .topTrailing) {
                 Button(action: onRemove) {
                     Image(systemName: "heart.fill")
@@ -216,17 +248,25 @@ private struct SelectedPhotoCell: View {
                     .textSelection(.enabled)
             }
 
+            // Always show JPEG and RAW rows so cards with single-format
+            // shots keep the same height and aligned details.
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(shot.files) { file in
+                ForEach([PhotoFile.Kind.jpeg, .raw], id: \.self) { kind in
                     HStack(spacing: 4) {
-                        Text(file.kind.displayName)
+                        Text(kind.displayName)
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 4)
-                        Text(file.formattedSize ?? "—")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .monospacedDigit()
+                        if let file = shot.file(kind: kind) {
+                            Text(file.formattedSize ?? "—")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        } else {
+                            Text("—")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
             }

@@ -2,17 +2,18 @@ import Foundation
 
 /// What to import for a shot (a RAW+JPEG pair, or a single file).
 enum ImportMode: String, CaseIterable, Identifiable, Codable {
-    case both
-    case rawOnly
+    // Declaration order is the display order: JPEG, RAW, RAW+JPEG.
     case jpegOnly
+    case rawOnly
+    case both
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .both: "Both (RAW + JPEG)"
-        case .rawOnly: "RAW only"
-        case .jpegOnly: "JPEG only"
+        case .both: "RAW+JPEG"
+        case .rawOnly: "RAW"
+        case .jpegOnly: "JPEG"
         }
     }
 
@@ -56,6 +57,54 @@ struct PhotoFile: Identifiable, Hashable {
     /// Human-readable file size, e.g. “24.3 MB”.
     var formattedSize: String? {
         fileSize?.formattedFileSize
+    }
+
+    /// Recognised camera RAW extensions mapped to a descriptive format name.
+    static let rawFormats: [String: String] = [
+        "3fr": "Hasselblad 3FR",
+        "arw": "Sony ARW",
+        "cr2": "Canon CR2",
+        "cr3": "Canon CR3",
+        "crw": "Canon CRW",
+        "dcr": "Kodak DCR",
+        "dng": "DNG",
+        "erf": "Epson ERF",
+        "fff": "Hasselblad FFF",
+        "iiq": "Phase One IIQ",
+        "kdc": "Kodak KDC",
+        "mef": "Mamiya MEF",
+        "mos": "Leaf MOS",
+        "mrw": "Minolta MRW",
+        "nef": "Nikon NEF",
+        "nrw": "Nikon NRW",
+        "orf": "Olympus ORF",
+        "pef": "Pentax PEF",
+        "raf": "Fujifilm RAF",
+        "raw": "RAW",
+        "rw2": "Panasonic RW2",
+        "rwl": "Leica RWL",
+        "sr2": "Sony SR2",
+        "srf": "Sony SRF",
+        "srw": "Samsung SRW",
+        "x3f": "Sigma X3F",
+    ]
+    static let rawExtensions = Set(rawFormats.keys)
+    static let jpegExtensions: Set<String> = ["jpg", "jpeg"]
+    static let photoExtensions = rawExtensions.union(jpegExtensions)
+
+    /// Human-readable name of the RAW format, e.g. “Canon CR3”.
+    var rawFormatName: String? {
+        guard kind == .raw else { return nil }
+        return Self.rawFormats[url.pathExtension.lowercased()] ?? "RAW"
+    }
+
+    /// Exact format including extension, e.g. “Canon CR3 (.CR3)” or “JPEG (.JPG)”.
+    var formatDisplayName: String {
+        let ext = url.pathExtension.uppercased()
+        if let rawFormatName {
+            return ext.isEmpty ? rawFormatName : "\(rawFormatName) (.\(ext))"
+        }
+        return ext.isEmpty ? "JPEG" : "JPEG (.\(ext))"
     }
 }
 

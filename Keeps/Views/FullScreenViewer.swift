@@ -1,8 +1,10 @@
 import SwiftUI
+import MapKit
 
 /// Full-screen viewer for culling shots.
-/// Keyboard: ← / → navigate, Space or P picks, V toggles JPEG/RAW,
-/// I cycles import mode, +/− zoom, 0 resets zoom, Esc closes.
+/// Keyboard: ← / → or H / L navigate, Space or P picks, V toggles JPEG/RAW,
+/// I cycles import mode, X toggles the info sidebar, +/− zoom, 0 resets
+/// zoom, Esc closes.
 /// Shots with both formats can be switched between JPEG and RAW views.
 struct FullScreenViewer: View {
     let model: GalleryModel
@@ -24,6 +26,8 @@ struct FullScreenViewer: View {
     @State private var magnifyStartScale: CGFloat?
     @State private var magnifyStartOffset: CGSize = .zero
     @State private var canvasSize: CGSize = .zero
+    @State private var showInfoSidebar = false
+    @State private var metadata: PhotoMetadata?
     @FocusState private var isViewerFocused: Bool
 
     private var currentShot: Shot {
@@ -34,9 +38,15 @@ struct FullScreenViewer: View {
         currentShot.file(kind: variantKind) ?? currentShot.thumbnailFile
     }
 
+    private var metadataTaskKey: String {
+        guard showInfoSidebar, let currentFile else { return "" }
+        return currentFile.url.path
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { geometry in
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                GeometryReader { geometry in
                 ZStack {
                     Color.black
                     viewerImage
@@ -66,19 +76,47 @@ struct FullScreenViewer: View {
                     isViewerFocused = true
                 })
                 .overlay(alignment: .topTrailing) {
-                    closeButton
-                        .padding(12)
+                    HStack(spacing: 8) {
+                        infoToggleButton
+                        closeButton
+                    }
+                    .padding(12)
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    Text("\(index + 1) of \(shots.count)")
+                        .font(.caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .padding(12)
+                        .accessibilityLabel("Photo \(index + 1) of \(shots.count)")
+                }
+
                 .onAppear {
                     canvasSize = geometry.size
                 }
-                .onChange(of: geometry.size) { _, newSize in
-                    canvasSize = newSize
-                    panOffset = clampedOffset(panOffset, in: newSize)
+                    .onChange(of: geometry.size) { _, newSize in
+                        canvasSize = newSize
+                        panOffset = clampedOffset(panOffset, in: newSize)
+                    }
                 }
+
+                bottomBar
             }
 
-            bottomBar
+            if showInfoSidebar {
+                Divider()
+                PhotoInfoSidebar(
+                    shot: currentShot,
+                    file: currentFile,
+                    metadata: metadata,
+                    fallbackDate: model.shotDates[currentShot.id]
+                )
+                .frame(width: 300)
+                .transition(.move(edge: .trailing))
+            }
         }
         .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
@@ -98,10 +136,13 @@ struct FullScreenViewer: View {
         .onKeyPress(.rightArrow) { navigate(by: 1); return .handled }
         .onKeyPress(.upArrow) { navigate(by: -1); return .handled }
         .onKeyPress(.downArrow) { navigate(by: 1); return .handled }
+        .onKeyPress("h") { navigate(by: -1); return .handled }
+        .onKeyPress("l") { navigate(by: 1); return .handled }
         .onKeyPress(.space) { togglePick(); return .handled }
         .onKeyPress("p") { togglePick(); return .handled }
         .onKeyPress("v") { toggleVariant(); return .handled }
         .onKeyPress("i") { cycleImportMode(); return .handled }
+        .onKeyPress("x") { toggleInfoSidebar(); return .handled }
         .onKeyPress("+") { zoom(by: 1.25); return .handled }
         .onKeyPress("=") { zoom(by: 1.25); return .handled }
         .onKeyPress("-") { zoom(by: 0.8); return .handled }
@@ -132,6 +173,16 @@ struct FullScreenViewer: View {
                 prefetchNeighbors()
             }
         }
+        .task(id: metadataTaskKey) {
+            guard showInfoSidebar, let currentFile else {
+                metadata = nil
+                return
+            }
+            metadata = nil
+            let loaded = await MetadataService.metadata(for: currentFile)
+            guard !Task.isCancelled else { return }
+            metadata = loaded
+        }
     }
 
     // MARK: Image
@@ -160,7 +211,26 @@ struct FullScreenViewer: View {
         }
     }
 
-    // MARK: Top-right close button
+    // MARK: Top-right controls
+
+    /// Toggles the trailing EXIF/RAW info sidebar. Lives beside the close
+    /// button, matching macOS's top-right inspector/info placement.
+    private var infoToggleButton: some View {
+        Button {
+            toggleInfoSidebar()
+        } label: {
+            Image(systemName: showInfoSidebar ? "info.circle.fill" : "info.circle")
+                .font(.system(size: 13, weight: .semibold))
+                .frame(width: 28, height: 28)
+                .background(.regularMaterial, in: Circle())
+                .foregroundStyle(showInfoSidebar ? Color.accentColor : Color.primary)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(showInfoSidebar ? "Hide photo info (X)" : "Show photo info and RAW format (X)")
+        .accessibilityLabel(showInfoSidebar ? "Hide photo info" : "Show photo info")
+        .accessibilityAddTraits(showInfoSidebar ? .isSelected : [])
+    }
 
     private var closeButton: some View {
         Button {
@@ -269,22 +339,80 @@ struct FullScreenViewer: View {
         .padding(.vertical, 7)
     }
 
+    /// Preview variant and import format are separate choices, so they get
+    /// distinct controls and are only shown when the shot has both formats.
+    @ViewBuilder
     private var controls: some View {
-        HStack(spacing: 10) {
-            if currentShot.hasBoth {
-                HStack(spacing: 4) {
-                    Text("View")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    variantPicker
-                }
-            }
+        if currentShot.hasBoth {
+            HStack(spacing: 12) {
+                viewControl
 
-            ImportModeMenu(model: model, shot: currentShot, compact: true, shortcutHint: "I")
+                Divider()
+                    .frame(height: 20)
+
+                importControl
+            }
         }
     }
 
-    /// Name, format, size, capture date and position in the set.
+    /// Lightweight toggle showing which file is currently previewed.
+    private var viewControl: some View {
+        HStack(spacing: 8) {
+            Text("View")
+                .font(.body)
+                .foregroundStyle(.secondary)
+
+            Button {
+                toggleVariant()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "eye")
+                        .frame(width: 16)
+                    Text(currentFile?.kind.displayName ?? "JPEG")
+                        .frame(width: 34, alignment: .leading)
+                }
+                .font(.body)
+            }
+            .buttonStyle(.bordered)
+            .help("Preview the JPEG or RAW version (V)")
+            .accessibilityLabel(
+                "Viewing \(currentFile?.kind.displayName ?? "JPEG"). Toggle with V"
+            )
+        }
+    }
+
+    /// Segmented import format picker, replacing the old text menu.
+    private var importControl: some View {
+        HStack(spacing: 8) {
+            Text("Import format")
+                .font(.body)
+                .foregroundStyle(.secondary)
+
+            Picker("Import format", selection: importModeSelection) {
+                ForEach(currentShot.availableModes) { mode in
+                    Text(mode.segmentTitle)
+                        .font(.body)
+                        .frame(minWidth: 74)
+                        .tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .font(.body)
+            .fixedSize()
+            .help("Choose the import format for \(currentShot.baseName) (I)")
+        }
+    }
+
+    private var importModeSelection: Binding<ImportMode> {
+        Binding(
+            get: { model.effectiveMode(for: currentShot) },
+            set: { model.setModeOverride($0, for: currentShot) }
+        )
+    }
+
+    /// Name and available formats, then file sizes and capture date on
+    /// separate lines. Position in the set is overlaid on the image.
     private var infoBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
@@ -292,44 +420,34 @@ struct FullScreenViewer: View {
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if let kind = currentFile?.kind {
-                    // Fixed width so switching between JPEG and RAW
-                    // doesn't shift the file size beside it.
-                    Text(kind.displayName)
-                        .font(.caption2.weight(.semibold))
-                        .frame(width: 36, height: 16)
-                        .background(.quaternary, in: Capsule())
-                        .foregroundStyle(.primary)
-                }
-                if let size = currentFile?.formattedSize {
-                    Text(size)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
+                // Shows which formats exist for this shot, not which one
+                // is currently previewed. Fixed width keeps the layout from
+                // shifting; RAW+JPEG gets extra room, single formats keep
+                // the original compact size.
+                Text(currentShot.formatSummary)
+                    .font(.caption2.weight(.semibold))
+                    .frame(
+                        width: currentShot.hasBoth ? 72 : 58,
+                        height: currentShot.hasBoth ? 18 : 16
+                    )
+                    .background(.quaternary, in: Capsule())
+                    .foregroundStyle(.primary)
             }
-            HStack(spacing: 8) {
-                if let date = model.shotDates[currentShot.id] {
-                    Text(date.formatted(date: .abbreviated, time: .shortened))
-                }
-                Text("\(index + 1) of \(shots.count)")
+            // Show the size of every file present for the shot, joined
+            // as "JPEG size + RAW size" when both exist.
+            if let sizes = currentShot.fileSizeSummary {
+                Text(sizes)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            if let date = model.shotDates[currentShot.id] {
+                Text(date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-    }
-
-    /// Switches between the JPEG and RAW view of a shot.
-    private var variantPicker: some View {
-        Picker("Variant", selection: $variantKind) {
-            Text("JPEG").tag(PhotoFile.Kind.jpeg)
-            Text("RAW").tag(PhotoFile.Kind.raw)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .help("Preview the JPEG or RAW version (V)")
     }
 
     // MARK: Zoom & pan
@@ -471,8 +589,15 @@ struct FullScreenViewer: View {
         variantKind = variantKind == .jpeg ? .raw : .jpeg
     }
 
-    /// Cycles through the import modes available for the current shot:
-    /// both → RAW only → JPEG only → both.
+    private func toggleInfoSidebar() {
+        let animation: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.18)
+        withAnimation(animation) {
+            showInfoSidebar.toggle()
+        }
+    }
+
+    /// Cycles through the import modes left to right:
+    /// JPEG → RAW → JPEG+RAW → JPEG.
     private func cycleImportMode() {
         let modes = currentShot.availableModes
         guard modes.count > 1 else { return }
@@ -493,3 +618,342 @@ struct FullScreenViewer: View {
         }
     }
 }
+
+private extension ImportMode {
+    var segmentTitle: String { displayName }
+}
+
+private extension Shot {
+    /// Formats available for this shot, independent of the preview variant.
+    var formatSummary: String {
+        if hasBoth { return "RAW+JPEG" }
+        return raw != nil ? "RAW" : "JPEG"
+    }
+}
+
+/// Trailing viewer sidebar showing file details, exact RAW format and EXIF.
+private struct PhotoInfoSidebar: View {
+    let shot: Shot
+    let file: PhotoFile?
+    let metadata: PhotoMetadata?
+    let fallbackDate: Date?
+
+    @State private var showLargeMap = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Photo Info")
+                    .font(.headline)
+                Spacer()
+                if metadata == nil {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    fileSection
+                    imageSection
+                    exposureSection
+                    locationSection
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(.bar)
+        .sheet(isPresented: $showLargeMap) {
+            if let metadata, let latitude = metadata.latitude, let longitude = metadata.longitude {
+                GeoMapSheet(
+                    latitude: latitude,
+                    longitude: longitude,
+                    coordinateText: coordinateText(metadata) ?? ""
+                )
+            }
+        }
+    }
+
+    // MARK: Sections
+
+    /// Every section and row is always rendered, with an em dash for missing
+    /// values, so field positions never shift while browsing photos.
+    private var fileSection: some View {
+        infoSection("File") {
+            infoRow("File", file?.url.lastPathComponent)
+            infoRow("Format", file?.formatDisplayName)
+            infoRow("Size", file?.formattedSize)
+            infoRow("Dimensions", metadata.flatMap(dimensionsText))
+            infoRow("Captured", capturedText)
+        }
+    }
+
+    private var imageSection: some View {
+        infoSection("Camera") {
+            infoRow("Camera", metadata.flatMap(cameraText))
+            infoRow("Lens", metadata?.lensModel)
+            infoRow("Software", metadata?.software)
+        }
+    }
+
+    private var exposureSection: some View {
+        infoSection("Exposure") {
+            infoRow("Focal length", metadata.flatMap(focalLengthText))
+            infoRow("Aperture", metadata.flatMap { $0.fNumber.map(apertureText) })
+            infoRow("Shutter", metadata.flatMap { $0.exposureTime.flatMap(shutterText) })
+            infoRow("ISO", metadata.flatMap { $0.iso.map { "ISO \($0)" } })
+            infoRow("Exposure comp.", metadata.flatMap { $0.exposureBias.flatMap(exposureBiasText) })
+        }
+    }
+
+    private var locationSection: some View {
+        infoSection("Location") {
+            locationMap
+            infoRow("Coordinates", metadata.flatMap(coordinateText))
+            infoRow("Altitude", metadata.flatMap { $0.altitude.map(altitudeText) })
+        }
+    }
+
+    @ViewBuilder
+    private var locationMap: some View {
+        if let metadata, let latitude = metadata.latitude, let longitude = metadata.longitude {
+            Button {
+                showLargeMap = true
+            } label: {
+                EmbeddedGeoMap(latitude: latitude, longitude: longitude)
+                    .frame(height: 150)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(.quaternary, lineWidth: 1)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(5)
+                            .background(.black.opacity(0.55), in: Circle())
+                            .padding(6)
+                    }
+            }
+            .buttonStyle(.plain)
+            .help("Click to enlarge map")
+            .accessibilityLabel("Photo location map. Show larger map")
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(.quaternary)
+                VStack(spacing: 6) {
+                    Image(systemName: "mappin.slash")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                    Text("No location data")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(height: 150)
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(.quaternary, lineWidth: 1)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("No location data")
+        }
+    }
+
+    private func infoSection<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                content()
+            }
+        }
+    }
+
+    private func infoRow(_ label: String, _ value: String?) -> some View {
+        let display = value.flatMap { $0.isEmpty ? nil : $0 }
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 88, alignment: .leading)
+            Text(display ?? "—")
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(display == nil ? Color.secondary : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(display ?? "")
+        }
+    }
+
+    // MARK: Formatting
+
+    private var capturedText: String? {
+        let date = metadata?.dateTaken ?? fallbackDate
+        return date?.formatted(date: .abbreviated, time: .standard)
+    }
+
+    private func dimensionsText(_ metadata: PhotoMetadata) -> String? {
+        guard let width = metadata.pixelWidth, let height = metadata.pixelHeight else {
+            return nil
+        }
+        return "\(width) × \(height) px"
+    }
+
+    private func cameraText(_ metadata: PhotoMetadata) -> String? {
+        switch (metadata.cameraMake, metadata.cameraModel) {
+        case let (make?, model?):
+            if model.lowercased().hasPrefix(make.lowercased()) {
+                return model
+            }
+            return "\(make) \(model)"
+        case let (make?, nil):
+            return make
+        case let (nil, model?):
+            return model
+        default:
+            return nil
+        }
+    }
+
+    private func coordinateText(_ metadata: PhotoMetadata) -> String? {
+        guard let latitude = metadata.latitude, let longitude = metadata.longitude else {
+            return nil
+        }
+        let latDirection = latitude >= 0 ? "N" : "S"
+        let lonDirection = longitude >= 0 ? "E" : "W"
+        return String(
+            format: "%.6f° %@, %.6f° %@",
+            abs(latitude), latDirection, abs(longitude), lonDirection
+        )
+    }
+
+    private func altitudeText(_ value: Double) -> String {
+        "\(numberText(value, maxDecimals: 1)) m"
+    }
+
+    private func focalLengthText(_ metadata: PhotoMetadata) -> String? {
+        guard let focal = metadata.focalLength, focal > 0 else { return nil }
+        let base = "\(numberText(focal)) mm"
+        if let equivalent = metadata.focalLength35mm, equivalent > 0 {
+            return "\(base) (\(equivalent) mm equiv.)"
+        }
+        return base
+    }
+
+    private func apertureText(_ value: Double) -> String {
+        "f/\(numberText(value))"
+    }
+
+    private func shutterText(_ value: Double) -> String? {
+        guard value > 0 else { return nil }
+        if value >= 0.5 {
+            return "\(numberText(value, maxDecimals: 1)) s"
+        }
+        let denominator = Int((1 / value).rounded())
+        return "1/\(denominator) s"
+    }
+
+    private func exposureBiasText(_ value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        if abs(value) < 0.005 { return "0 EV" }
+        return String(format: "%+.1f EV", value)
+    }
+
+    private func numberText(_ value: Double, maxDecimals: Int = 1) -> String {
+        if abs(value - value.rounded()) < 0.05 {
+            return String(format: "%.0f", value)
+        }
+        return String(format: "%.\(maxDecimals)f", value)
+    }
+}
+
+/// Small, non-interactive map embedded in the info sidebar.
+private struct EmbeddedGeoMap: View {
+    let latitude: Double
+    let longitude: Double
+
+    var body: some View {
+        let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        Map(
+            initialPosition: .region(MKCoordinateRegion(
+                center: coordinate,
+                span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
+            )),
+            interactionModes: []
+        ) {
+            Marker("Photo", systemImage: "camera.fill", coordinate: coordinate)
+                .tint(Color.accentColor)
+        }
+        .mapStyle(.standard)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Larger, interactive map sheet opened from the sidebar map.
+private struct GeoMapSheet: View {
+    let latitude: Double
+    let longitude: Double
+    let coordinateText: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Location")
+                    .font(.headline)
+                Spacer()
+                Button("Done") {
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            Map(
+                initialPosition: .region(MKCoordinateRegion(
+                    center: coordinate,
+                    span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
+                ))
+            ) {
+                Marker("Photo", systemImage: "camera.fill", coordinate: coordinate)
+                    .tint(Color.accentColor)
+            }
+            .mapStyle(.standard)
+
+            Divider()
+
+            HStack {
+                Text(coordinateText)
+                    .font(.caption)
+                    .monospacedDigit()
+                    .textSelection(.enabled)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+        .frame(width: 640, height: 500)
+    }
+}
+
+

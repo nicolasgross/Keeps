@@ -20,21 +20,34 @@ struct GalleryView: View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailWidth))], spacing: 12) {
                 ForEach(Array(model.sortedShots.enumerated()), id: \.element.id) { index, shot in
-                    GalleryCell(
-                        shot: shot,
-                        isPicked: model.isPicked(shot),
-                        isOverridden: model.modeOverrides[shot.id] != nil,
-                        date: model.shotDates[shot.id],
-                        width: thumbnailWidth
-                    )
-                    .onTapGesture {
-                        viewerIndex = index
+                    ZStack(alignment: .topTrailing) {
+                        GalleryCell(
+                            shot: shot,
+                            isPicked: model.isPicked(shot),
+                            isOverridden: model.modeOverrides[shot.id] != nil,
+                            date: model.shotDates[shot.id],
+                            width: thumbnailWidth
+                        )
+                        .onTapGesture {
+                            viewerIndex = index
+                        }
+
+                        Button {
+                            model.togglePick(shot)
+                        } label: {
+                            Image(systemName: model.isPicked(shot) ? "heart.fill" : "heart")
+                                .foregroundStyle(
+                                    model.isPicked(shot) ? Color.red : Color.secondary
+                                )
+                                .padding(6)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(model.isPicked(shot) ? "Remove pick" : "Pick")
+                        .accessibilityLabel(model.isPicked(shot) ? "Remove pick" : "Pick")
+                        .padding(6)
                     }
                     .contextMenu {
-                        Button(model.isPicked(shot) ? "Remove pick" : "Pick") {
-                            model.togglePick(shot)
-                        }
-                        Divider()
                         Button("Show in Finder") {
                             PhotoFileActions.showInFinder(shot.files)
                         }
@@ -118,14 +131,6 @@ private struct GalleryCell: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(alignment: .bottomTrailing) {
-                if isPicked {
-                    Image(systemName: "heart.fill")
-                        .foregroundStyle(.red)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .padding(6)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
                 if isOverridden {
                     Image(systemName: "slider.horizontal.3")
                         .font(.caption2)

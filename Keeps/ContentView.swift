@@ -21,7 +21,10 @@ struct ContentView: View {
             detail
         }
         .toolbar {
-            // Right-side order: sort, thumbnail size, settings.
+            // Right-side order: refresh, sort, thumbnail size, settings.
+            ToolbarItem(placement: .primaryAction) {
+                refreshButton
+            }
             ToolbarItem(placement: .primaryAction) {
                 sortMenu
             }
@@ -200,6 +203,27 @@ struct ContentView: View {
         }
     }
 
+    // MARK: Refresh
+
+    /// Re-scans the currently selected card or folder for new or removed media.
+    private var refreshButton: some View {
+        Button {
+            model.refreshSelectedSource()
+        } label: {
+            if model.isRefreshing {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+        }
+        .help("Refresh the selected card or folder (⌘R)")
+        .keyboardShortcut("r", modifiers: .command)
+        .disabled(
+            model.selectedVolume == nil || model.isScanning || model.isRefreshing
+        )
+    }
+
     // MARK: Sort
 
     /// Toolbar menu for gallery order: Finder/Photos-style sections
@@ -279,7 +303,7 @@ struct ContentView: View {
             }
             .frame(width: 220)
 
-            Text("Width of the thumbnails in the gallery.")
+            Text("Width of the thumbnails in the gallery and selected photos.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

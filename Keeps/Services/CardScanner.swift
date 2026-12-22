@@ -3,7 +3,7 @@ import Foundation
 /// Finds removable volumes (SD cards) and scans them for photos.
 /// The card is only ever read from — nothing is written back to it.
 enum CardScanner {
-    static let photoExtensions: Set<String> = ["jpg", "jpeg", "rw2"]
+    static let photoExtensions: Set<String> = PhotoFile.photoExtensions
 
     /// A volume that looks like a camera card (contains a DCIM folder).
     static func isCameraVolume(_ url: URL) -> Bool {
@@ -57,7 +57,7 @@ enum CardScanner {
         for case let url as URL in enumerator {
             let ext = url.pathExtension.lowercased()
             guard photoExtensions.contains(ext) else { continue }
-            let kind: PhotoFile.Kind = (ext == "rw2") ? .raw : .jpeg
+            let kind: PhotoFile.Kind = PhotoFile.jpegExtensions.contains(ext) ? .jpeg : .raw
             let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { Int64($0) }
             files.append(PhotoFile(url: url, kind: kind, fileSize: fileSize))
         }

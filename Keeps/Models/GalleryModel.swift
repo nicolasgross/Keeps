@@ -49,6 +49,8 @@ final class GalleryModel {
     var shots: [Shot] = []
     var shotDates: [Shot.ID: Date] = [:]
     var isScanning = false
+    var isRefreshing = false
+    private var scanTask: Task<Void, Never>?
 
     /// Every shot scanned this session, across all cards and folders,
     /// so selections from other locations stay available when switching.
@@ -185,24 +187,61 @@ final class GalleryModel {
         shots = []
         // Picks, mode overrides and cached dates are intentionally kept:
         // the user can curate across several cards and folders before importing.
+        scanTask?.cancel()
+        scanTask = nil
+        isRefreshing = false
         guard let volume else {
             isScanning = false
             return
         }
 
         isScanning = true
-        Task { [weak self] in
-            let scanned = await Task.detached(priority: .userInitiated) {
-                CardScanner.scanPhotos(on: volume)
-            }.value
-            guard let self, self.selectedVolume == volume else { return }
-            let grouped = Self.groupShots(scanned, source: volume)
-            self.shots = grouped
-            for shot in grouped {
-                self.knownShots[shot.id] = shot
-            }
-            self.isScanning = false
-            self.loadDates(for: grouped)
+        scanTask = Task { [weak self] in
+            await self?.scan(volume)
+        }
+    }
+
+    /// Re-scans the selected card or folder for files added or removed
+    /// since it was opened, keeping the current gallery visible meanwhile.
+    func refreshSelectedSource() {
+        refreshVolumes()
+        guard let volume = selectedVolume, !isScanning, !isRefreshing else { return }
+
+        isRefreshing = true
+        scanTask?.cancel()
+        scanTask = Task { [weak self] in
+            await self?.scan(volume)
+        }
+    }
+
+    private func scan(_ volume: URL) async {
+        let scanned = await Task.detached(priority: .userInitiated) {
+            CardScanner.scanPhotos(on: volume)
+        }.value
+        guard !Task.isCancelled, selectedVolume == volume else { return }
+
+        let grouped = Self.groupShots(scanned, source: volume)
+        shots = grouped
+        for shot in grouped {
+            knownShots[shot.id] = shot
+        }
+        reconcileSource(volume, with: grouped)
+        isScanning = false
+        isRefreshing = false
+        scanTask = nil
+        loadDates(for: grouped)
+    }
+
+    /// Drops picks, overrides and cached metadata for shots that no longer
+    /// exist in a re-scanned source.
+    private func reconcileSource(_ source: URL, with grouped: [Shot]) {
+        let currentIDs = Set(grouped.map(\.id))
+        let staleIDs = knownShots.keys.filter { $0.source == source && !currentIDs.contains($0) }
+        for id in staleIDs {
+            knownShots[id] = nil
+            pickedShots.remove(id)
+            modeOverrides[id] = nil
+            shotDates[id] = nil
         }
     }
 

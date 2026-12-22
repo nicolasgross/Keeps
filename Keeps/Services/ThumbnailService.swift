@@ -191,7 +191,7 @@ nonisolated enum ThumbnailService {
         ]
 
         // Try native decoding first — macOS ImageIO supports JPEG and,
-        // via CoreRAW, Panasonic RW2.
+        // via CoreRAW, many camera RAW formats.
         if let source = CGImageSourceCreateWithURL(file.url as CFURL, nil),
            let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
             return cgImage
@@ -208,17 +208,34 @@ nonisolated enum ThumbnailService {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// Scans a RAW file for an embedded JPEG (SOI FFD8 … EOI FFD9) and
-    /// writes it to a temporary file.
+    /// Scans a RAW file for embedded JPEGs (SOI FFD8 … EOI FFD9) and writes
+    /// the largest preview to a temporary file. RAW containers such as CR3,
+    /// NEF, ARW and RAF often carry several JPEGs (a tiny EXIF thumbnail plus
+    /// a full-size preview), so picking the largest gives the best fallback.
     private static func extractEmbeddedJPEG(from url: URL) -> URL? {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
         let bytes = [UInt8](data)
-        guard let start = findMarker(bytes, 0, 0xFF, 0xD8),
-              let end = findMarker(bytes, start + 2, 0xFF, 0xD9) else { return nil }
 
-        let jpegData = data.subdata(in: start..<(end + 2))
+        var bestRange: Range<Int>?
+        var searchFrom = 0
+        while let start = findMarker(bytes, searchFrom, 0xFF, 0xD8) {
+            // A real JPEG starts with SOI followed by another marker (0xFF).
+            guard start + 2 < bytes.count, bytes[start + 2] == 0xFF else {
+                searchFrom = start + 1
+                continue
+            }
+            guard let end = findMarker(bytes, start + 2, 0xFF, 0xD9) else { break }
+            let range = start..<(end + 2)
+            if bestRange == nil || range.count > bestRange!.count {
+                bestRange = range
+            }
+            searchFrom = end + 2
+        }
+
+        guard let bestRange else { return nil }
+        let jpegData = data.subdata(in: bestRange)
         let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rw2-preview-\(UUID().uuidString).jpg")
+            .appendingPathComponent("raw-preview-\(UUID().uuidString).jpg")
         do {
             try jpegData.write(to: tempURL)
             return tempURL

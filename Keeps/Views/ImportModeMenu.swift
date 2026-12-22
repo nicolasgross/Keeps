@@ -9,27 +9,13 @@ struct ImportModeMenu: View {
     /// Optional shortcut key shown in the tooltip, e.g. "I".
     var shortcutHint: String? = nil
 
-    private var isOverridden: Bool {
-        model.modeOverrides[shot.id] != nil
-    }
-
     var body: some View {
         Menu {
-            Button {
-                model.setModeOverride(nil, for: shot)
-            } label: {
-                if model.modeOverrides[shot.id] == nil {
-                    Label("Default (\(model.defaultImportMode.displayName))", systemImage: "checkmark")
-                } else {
-                    Text("Default (\(model.defaultImportMode.displayName))")
-                }
-            }
-            Divider()
             ForEach(shot.availableModes) { mode in
                 Button {
                     model.setModeOverride(mode, for: shot)
                 } label: {
-                    if model.modeOverrides[shot.id] == mode {
+                    if model.effectiveMode(for: shot) == mode {
                         Label(mode.displayName, systemImage: "checkmark")
                     } else {
                         Text(mode.displayName)
@@ -38,17 +24,13 @@ struct ImportModeMenu: View {
             }
         } label: {
             let mode = model.effectiveMode(for: shot)
-            HStack(spacing: 4) {
-                Image(systemName: isOverridden ? "slider.horizontal.3" : "square.and.arrow.down")
-                    .frame(width: 16)
-                Text("Import: \(mode.displayName)")
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    // Explicit width keeps the control from resizing when
-                    // cycling import modes.
-                    .frame(width: compact ? 136 : 190, alignment: .leading)
-            }
-            .font(compact ? .caption : .body)
+            Text("Import: \(mode.displayName)")
+                .lineLimit(1)
+                .truncationMode(.tail)
+                // Explicit width keeps the control from resizing when
+                // cycling import modes.
+                .frame(width: compact ? 136 : 190, alignment: .leading)
+                .font(compact ? .caption : .body)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
