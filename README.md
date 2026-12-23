@@ -26,13 +26,19 @@ Your Keeps from all cards and folders come together in one place. Choose RAW, JP
 
 Keyboard shortcuts are listed under Help > Keeps Help.
 
-## Requirements
+## Install
 
-macOS 15 or later
+Requires macOS 15 or later.
+
+1. Download the DMG from the [latest release](https://github.com/nicolasgross/Keeps/releases/latest), open it and drag Keeps to Applications.
+2. Open Keeps. macOS blocks it the first time, because the app is not notarized by Apple. Click Done.
+3. Go to System Settings > Privacy & Security, scroll down and click Open Anyway next to the message about Keeps.
 
 ## Build
 
 Open `Keeps.xcodeproj` in Xcode 27 or later, choose your team under Signing & Capabilities, and run.
+
+To create a DMG, run `scripts/make-dmg.sh`.
 
 ## License
 
