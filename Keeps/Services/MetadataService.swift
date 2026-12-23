@@ -24,16 +24,18 @@ nonisolated struct PhotoMetadata: Sendable {
 /// Reads EXIF/image metadata and capture dates from photo files.
 nonisolated enum MetadataService {
     static func captureDate(for file: PhotoFile) async -> Date? {
-        await Task.detached(priority: .utility) {
+        await runInBackground(priority: .utility) {
+            guard !Task.isCancelled else { return nil }
             let metadata = metadataSync(for: file)
             return metadata.dateTaken ?? fallbackDate(for: file)
-        }.value
+        }
     }
 
     static func metadata(for file: PhotoFile) async -> PhotoMetadata {
-        await Task.detached(priority: .utility) {
-            metadataSync(for: file)
-        }.value
+        await runInBackground(priority: .utility) {
+            guard !Task.isCancelled else { return PhotoMetadata() }
+            return metadataSync(for: file)
+        }
     }
 
     private static func metadataSync(for file: PhotoFile) -> PhotoMetadata {

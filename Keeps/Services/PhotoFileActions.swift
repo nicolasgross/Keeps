@@ -19,9 +19,12 @@ struct PhotoExportResult: Sendable {
     let exportedFiles: [String]
     let failedFiles: [PhotoExportFailure]
     var cancelled = false
+    /// Files never attempted because the export was cancelled.
+    var skippedCount = 0
 
     var exportedCount: Int { exportedFiles.count }
     var failedCount: Int { failedFiles.count }
+    var requestedCount: Int { exportedCount + failedCount + skippedCount }
 }
 
 /// Finder and pasteboard actions for a shot's photo files.
@@ -67,6 +70,8 @@ enum PhotoFileActions {
 
     /// Copies the given files into `directory`, preserving names and adding
     /// a numeric suffix when needed so two sources never overwrite each other.
+    /// A shot's RAW and JPEG always get the same suffix, and files of different
+    /// shots never end up looking like a pair.
     /// Cancelling the calling task stops before copying the next file.
     static func export(
         _ files: [PhotoFile],
@@ -105,20 +110,15 @@ nonisolated private enum PhotoExportWorker {
         var completed = 0
         var exportedFiles: [String] = []
         var failedFiles: [PhotoExportFailure] = []
-        var reservedNames: Set<String> = []
+        let names = destinationNames(for: items, in: directory, fileManager: fileManager)
         var wasCancelled = false
 
-        for item in items {
+        for (item, name) in zip(items, names) {
             if isCancelled() {
                 wasCancelled = true
                 break
             }
-            let destination = uniqueDestinationURL(
-                in: directory,
-                fileName: item.fileName,
-                reserved: &reservedNames,
-                fileManager: fileManager
-            )
+            let destination = directory.appendingPathComponent(name)
             do {
                 try fileManager.copyItem(at: item.source, to: destination)
                 exportedFiles.append(destination.lastPathComponent)
@@ -136,31 +136,64 @@ nonisolated private enum PhotoExportWorker {
             destination: directory,
             exportedFiles: exportedFiles,
             failedFiles: failedFiles,
-            cancelled: wasCancelled || isCancelled()
+            cancelled: wasCancelled,
+            skippedCount: total - completed
         )
     }
 
-    private static func uniqueDestinationURL(
+    /// Chooses the exported name of every item, one shot at a time.
+    private static func destinationNames(
+        for items: [PhotoExportItem],
         in directory: URL,
-        fileName: String,
-        reserved: inout Set<String>,
         fileManager: FileManager
-    ) -> URL {
-        let base = (fileName as NSString).deletingPathExtension
-        let ext = (fileName as NSString).pathExtension
-        var candidate = fileName
-        var index = 2
+    ) -> [String] {
+        struct ShotKey: Hashable {
+            let folder: String
+            let base: String
+        }
+        func base(_ index: Int) -> String { (items[index].fileName as NSString).deletingPathExtension }
+        func ext(_ index: Int) -> String { (items[index].fileName as NSString).pathExtension }
 
-        func isTaken(_ name: String) -> Bool {
-            reserved.contains(name.lowercased())
-                || fileManager.fileExists(atPath: directory.appendingPathComponent(name).path)
+        var shots: [ShotKey: [Int]] = [:]
+        var order: [ShotKey] = []
+        for index in items.indices {
+            let key = ShotKey(
+                folder: items[index].source.deletingLastPathComponent().path,
+                base: base(index)
+            )
+            if shots[key] == nil { order.append(key) }
+            shots[key, default: []].append(index)
         }
 
-        while isTaken(candidate) {
-            candidate = ext.isEmpty ? "\(base) \(index)" : "\(base) \(index).\(ext)"
-            index += 1
+        var names = items.map(\.fileName)
+        var usedBases: Set<String> = []
+        for key in order {
+            var pending = shots[key] ?? []
+            while !pending.isEmpty {
+                // Names differing only in case (A.jpg, A.JPG) would collide on
+                // most Mac disks, so the second one gets its own suffix.
+                var seen: Set<String> = []
+                let group = pending.filter { seen.insert(ext($0).lowercased()).inserted }
+                pending.removeAll { group.contains($0) }
+
+                var candidate = key.base
+                var suffix = 2
+                func fileName(_ index: Int) -> String {
+                    ext(index).isEmpty ? candidate : "\(candidate).\(ext(index))"
+                }
+                while usedBases.contains(candidate.lowercased())
+                    || group.contains(where: {
+                        fileManager.fileExists(atPath: directory.appendingPathComponent(fileName($0)).path)
+                    }) {
+                    candidate = "\(key.base) \(suffix)"
+                    suffix += 1
+                }
+                usedBases.insert(candidate.lowercased())
+                for index in group {
+                    names[index] = fileName(index)
+                }
+            }
         }
-        reserved.insert(candidate.lowercased())
-        return directory.appendingPathComponent(candidate)
+        return names
     }
 }

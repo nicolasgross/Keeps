@@ -20,7 +20,7 @@ struct CardScannerTests {
         _ = try TestSupport.writeFile(at: root.appendingPathComponent("other/IMG_0003.ARW"), contents: "1234")
         _ = try TestSupport.writeFile(at: root.appendingPathComponent("other/IMG_0004.png"), contents: "ignore")
 
-        let files = try CardScanner.scanPhotos(on: root)
+        let files = try CardScanner.scanPhotos(on: root).files
 
         #expect(files.map(\.baseName).sorted() == ["IMG_0001", "IMG_0002", "IMG_0002", "IMG_0003"])
         // Files are sorted by base name so paired files sit next to each other.
@@ -40,6 +40,22 @@ struct CardScannerTests {
         #expect(kindsByBaseName["IMG_0001"] == [.jpeg])
         #expect(kindsByBaseName["IMG_0002"] == [.jpeg, .raw])
         #expect(kindsByBaseName["IMG_0003"] == [.raw])
+    }
+
+    @Test func unreadableSubfolderIsSkippedAndReported() throws {
+        let root = try TestSupport.makeTemporaryDirectory("CardScannerUnreadable")
+        let locked = root.appendingPathComponent("locked")
+        try TestSupport.writeFile(at: root.appendingPathComponent("a.jpg"))
+        try TestSupport.writeFile(at: locked.appendingPathComponent("b.jpg"))
+        try TestSupport.writeFile(at: root.appendingPathComponent("z/c.jpg"))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            TestSupport.remove(root)
+        }
+        let result = try CardScanner.scanPhotos(on: root)
+        #expect(result.files.map(\.baseName) == ["a", "c"])
+        #expect(result.skippedFolders.map(\.lastPathComponent) == ["locked"])
     }
 
     @Test func scanThrowsForMissingSource() {

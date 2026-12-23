@@ -10,21 +10,36 @@ struct ContentView: View {
     }
 
     @Bindable var model: GalleryModel
+    @Environment(\.undoManager) private var undoManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showThumbnailSize = false
+    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
+    /// Sidebar state from before the photo viewer hid it, restored on close.
+    @State private var columnVisibilityBeforeViewer: NavigationSplitViewVisibility = .automatic
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
         } detail: {
+            // Transfers keep running while the user moves between sources, so
+            // their progress and results are shown here for every destination.
             detail
+                .overlay {
+                    transferOverlay
+                }
+                .navigationTitle(detailTitle)
+                .navigationSubtitle(detailSubtitle)
         }
+        .titlebarHidden(model.openShotID != nil, animated: !reduceMotion)
         .frame(minWidth: 750, minHeight: 300)
         .overlay(alignment: .top) {
             if let notice = model.statusNotice {
                 StatusToastView(notice: notice)
                     .padding(.top, 12)
                     .padding(.horizontal, 16)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion
+                                ? .opacity
+                                : .move(edge: .top).combined(with: .opacity))
                     .allowsHitTesting(false)
             }
         }
@@ -42,24 +57,50 @@ struct ContentView: View {
                 thumbnailSizeButton
             }
         }
-        .sheet(isPresented: $model.showsHelp) {
-            KeepsHelpView()
-        }
-        .alert(importReport.title, isPresented: Binding(
-            get: { model.importError != nil || model.importResult != nil },
+        .alert(importErrorReport.title, isPresented: Binding(
+            get: { model.importError != nil },
             set: { isPresented in
                 if !isPresented {
                     model.importError = nil
-                    model.importResult = nil
                 }
             }
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(importReport.message)
+            Text(importErrorReport.summary)
+        }
+        .sheet(isPresented: Binding(
+            get: { model.importResult != nil || model.exportResult != nil },
+            set: { isPresented in
+                if !isPresented {
+                    model.importResult = nil
+                    model.exportResult = nil
+                }
+            }
+        )) {
+            TransferReportSheet(
+                report: transferReport,
+                problemsTitle: model.importResult != nil ? "Not Imported" : "Not Exported"
+            )
         }
         .onAppear {
             model.startMonitoring()
+            model.undoManager = undoManager
+        }
+        .onChange(of: undoManager) { _, manager in
+            model.undoManager = manager
+        }
+        .onChange(of: model.openShotID != nil) { _, isViewing in
+            // The viewer takes the whole window; closing it restores the
+            // sidebar state the user had before, including a hidden sidebar.
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                if isViewing {
+                    columnVisibilityBeforeViewer = columnVisibility
+                    columnVisibility = .detailOnly
+                } else {
+                    columnVisibility = columnVisibilityBeforeViewer
+                }
+            }
         }
         .onDisappear {
             model.stopMonitoring()
@@ -78,7 +119,7 @@ struct ContentView: View {
             Section {
                 HStack {
                     Label(
-                        "Selected Photos",
+                        "Keeps",
                         systemImage: model.pickedCount > 0 ? "heart.fill" : "heart"
                     )
                     Spacer()
@@ -99,34 +140,40 @@ struct ContentView: View {
                 ForEach(model.volumes, id: \.self) { volume in
                     Label(volume.lastPathComponent, systemImage: "sdcard")
                         .tag(SidebarSelection.source(volume))
+                        .contextMenu {
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([volume])
+                            }
+                            Button("Eject") {
+                                model.requestEject(volume)
+                            }
+                            .disabled(model.isTransferring)
+                        }
                 }
             }
 
             Section {
                 ForEach(model.folderSources, id: \.self) { folder in
                     let isMissing = model.isFolderMissing(folder)
-                    HStack {
-                        Label(
-                            folder.lastPathComponent,
-                            systemImage: isMissing ? "folder.badge.questionmark" : "folder"
-                        )
-                        .foregroundStyle(isMissing ? Color.secondary : Color.primary)
-                        Spacer()
-                        Button {
-                            model.removeFolderSource(folder)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help(isMissing
-                              ? "Remove missing folder \(folder.lastPathComponent) from the list"
-                              : "Remove \(folder.lastPathComponent) from the list")
-                    }
+                    Label(
+                        folder.lastPathComponent,
+                        systemImage: isMissing ? "folder.badge.questionmark" : "folder"
+                    )
+                    .foregroundStyle(isMissing ? Color.secondary : Color.primary)
                     .help(isMissing
                           ? "Folder not found at \(folder.path)"
                           : folder.path)
                     .tag(SidebarSelection.source(folder))
+                    .contextMenu {
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([folder])
+                        }
+                        .disabled(isMissing)
+                        Button("Remove from Sidebar") {
+                            model.removeFolderSource(folder)
+                        }
+                        .disabled(model.isTransferring)
+                    }
                 }
             } header: {
                 // Trailing “+” in the section header, following the macOS
@@ -145,22 +192,68 @@ struct ContentView: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
                     .help("Add a folder of photos…")
-                    // Sidebar headers have a smaller trailing inset than
-                    // list rows, so pad the button to line it up with the
-                    // row-level ✕ removal buttons below.
-                    .padding(.trailing, 15)
+                    .padding(.trailing, 4)
                 }
             }
         }
+        .onDeleteCommand {
+            // Delete removes the selected folder source only; cards and
+            // keeps are never removed this way.
+            guard !model.isTransferring,
+                  !model.showingSelectedPhotos,
+                  let selected = model.selectedVolume,
+                  model.folderSources.contains(selected) else { return }
+            model.removeFolderSource(selected)
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let folders = urls.filter { !model.isFolderMissing($0) }
+            guard !folders.isEmpty else { return false }
+            model.addFolderSources(folders)
+            return true
+        }
+        .confirmationDialog(
+            "Eject “\(model.ejectConfirmation?.lastPathComponent ?? "")”?",
+            isPresented: Binding(
+                get: { model.ejectConfirmation != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        model.ejectConfirmation = nil
+                    }
+                }
+            ),
+            titleVisibility: .visible,
+            presenting: model.ejectConfirmation
+        ) { volume in
+            Button("Eject", role: .destructive) {
+                model.eject(volume)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { volume in
+            Text(ejectMessage(for: volume))
+        }
         .navigationSplitViewColumnWidth(min: 180, ideal: 220)
         .safeAreaInset(edge: .bottom) {
-            if let summary = model.lastImportSummary {
-                Text(summary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
+            VStack(alignment: .leading, spacing: 6) {
+                if let warning = model.scanWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                }
+                if let summary = model.lastImportSummary {
+                    Text(summary)
+                }
             }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(8)
         }
+    }
+
+    /// Explains what ejecting a card does to the keeps taken from it.
+    private func ejectMessage(for volume: URL) -> String {
+        let count = model.pickedShots.filter { $0.source == volume }.count
+        if count == 1 {
+            return "1 Keep from this card will be removed, because it can’t be imported without it."
+        }
+        return "\(count) Keeps from this card will be removed, because they can’t be imported without it."
     }
 
     /// Maps sidebar selection to either the overview or a card/folder source.
@@ -202,10 +295,16 @@ struct ContentView: View {
             ContentUnavailableView(
                 "Insert SD Card",
                 systemImage: "sdcard",
-                description: Text("Insert an SD card or add a folder of photos.\nYour photos will appear here for picking and import.")
+                description: Text("Insert an SD card or add a folder of photos.\nYour photos will appear here, ready to keep and import.")
             )
         } else if model.isScanning {
-            ContentUnavailableView("Scanning card…", systemImage: "hourglass")
+            VStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.large)
+                Text("Scanning “\(model.selectedVolume?.lastPathComponent ?? "")”…")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let scanError = model.scanError {
             ContentUnavailableView {
                 Label("Can’t Read Source", systemImage: "exclamationmark.triangle")
@@ -227,13 +326,68 @@ struct ContentView: View {
         }
     }
 
-    // MARK: Import report
+    /// Window title: the keeps screen, the selected card or folder, or the app name.
+    private var detailTitle: String {
+        if model.showingSelectedPhotos {
+            return "Keeps"
+        }
+        if let volume = model.selectedVolume {
+            return volume.lastPathComponent
+        }
+        return "Keeps"
+    }
+
+    /// Window subtitle with the photo count, or the keep and location counts;
+    /// empty while scanning.
+    private var detailSubtitle: String {
+        if model.showingSelectedPhotos {
+            let keeps = model.pickedCount == 1 ? "1 Keep" : "\(model.pickedCount) Keeps"
+            let locationCount = Set(model.pickedShots.map(\.source)).count
+            guard locationCount > 0 else { return keeps }
+            return "\(keeps) from \(locationCount) \(locationCount == 1 ? "location" : "locations")"
+        }
+        guard model.selectedVolume != nil, !model.isScanning, model.scanError == nil else {
+            return ""
+        }
+        return model.shots.count == 1 ? "1 photo" : "\(model.shots.count) photos"
+    }
+
+    // MARK: Transfer feedback
+
+    @ViewBuilder
+    private var transferOverlay: some View {
+        if model.isImporting {
+            ImportProgressOverlay(model: model)
+        } else if model.isExporting {
+            TransferProgressOverlay(
+                title: "Exporting \(model.exportCompleted) of \(model.exportTotal)…",
+                progress: .determinate(
+                    completed: model.exportCompleted,
+                    total: model.exportTotal
+                ),
+                cancelHelp: "Stop exporting before the next file",
+                onCancel: { model.cancelExport() }
+            )
+        }
+    }
+
+    /// Report shown in the transfer sheet: the import outcome, else the export outcome.
+    private var transferReport: TransferReport {
+        if model.importResult != nil {
+            return importReport
+        }
+        if let result = model.exportResult {
+            return TransferReportFormatter.exportReport(result)
+        }
+        return TransferReport(title: "", summary: "", problems: [])
+    }
 
     private var importReport: TransferReport {
-        TransferReportFormatter.importReport(
-            error: model.importError,
-            result: model.importResult
-        )
+        TransferReportFormatter.importReport(error: nil, result: model.importResult)
+    }
+
+    private var importErrorReport: TransferReport {
+        TransferReportFormatter.importReport(error: model.importError, result: nil)
     }
 
     // MARK: Refresh
@@ -335,7 +489,7 @@ struct ContentView: View {
             }
             .frame(width: 220)
 
-            Text("Width of the thumbnails in the gallery and selected photos.")
+            Text("Width of the thumbnails in the gallery and in Keeps.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

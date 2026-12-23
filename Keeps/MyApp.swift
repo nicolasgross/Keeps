@@ -27,35 +27,106 @@ import AppKit
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .defaultPosition(.center)
+
+        Window("Keeps Help", id: "help") {
+            KeepsHelpView()
+        }
+        .windowResizability(.contentSize)
     }
 }
 
-/// Confirms before quitting when session-only selections would be lost.
+/// Confirms before quitting when a transfer is running or picks would be lost.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: GalleryModel?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // All windows share one model, so tabs would only repeat the same
+        // content. This also removes the tab items from the View menu.
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
+    /// The quit alert text, or nil when quitting loses nothing.
+    /// A running transfer takes priority over picks.
+    static func quitWarning(for model: GalleryModel) -> (title: String, message: String)? {
+        let picks = model.pickedCount
+        let picksLost = "Your Keeps and per-photo import settings will be lost too."
+
+        if model.isImporting {
+            let message = "Photos not yet imported will be left out. Photos already added to Photos may be missing from the album."
+            return (
+                "Quit Keeps while importing?",
+                picks > 0 ? "\(message) \(picksLost)" : message
+            )
+        }
+        if model.isExporting {
+            let message = "Files not yet copied will be left out, and the file being copied may be incomplete."
+            return (
+                "Quit Keeps while exporting?",
+                picks > 0 ? "\(message) \(picksLost)" : message
+            )
+        }
+        guard picks > 0 else { return nil }
+
+        let title = picks == 1
+            ? "Quit with 1 Keep?"
+            : "Quit with \(picks) Keeps?"
+        let keepSentence = picks == 1
+            ? "Your Keep is"
+            : "Your \(picks) Keeps are"
+        let message = "\(keepSentence) only stored for this session. If you quit now, your Keeps and per-photo import settings will be lost."
+        return (title, message)
+    }
+
     func applicationShouldTerminate(
         _ sender: NSApplication
     ) -> NSApplication.TerminateReply {
-        guard let model, model.pickedCount > 0 else { return .terminateNow }
+        guard let model, let warning = Self.quitWarning(for: model) else {
+            return .terminateNow
+        }
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = model.pickedCount == 1
-            ? "Quit Keeps with 1 selected photo?"
-            : "Quit Keeps with \(model.pickedCount) selected photos?"
-        let selection = model.pickedCount == 1
-            ? "Your selected photo is"
-            : "Your \(model.pickedCount) selected photos are"
-        alert.informativeText = "\(selection) only kept for this session. If you quit now, your picks and per-photo import settings will be lost."
+        alert.messageText = warning.title
+        alert.informativeText = warning.message
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit")
         return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
     }
 }
 
-/// Standard menu commands for folders, importing, refreshing and help.
+/// Rules behind the menu commands, free of UI so tests can check them.
+enum KeepsMenuRules {
+    /// Change in thumbnail width, in points, for each Zoom In or Zoom Out.
+    static let thumbnailStep: Double = 25
+
+    /// Thumbnail width after a change of `delta`, kept inside `range`.
+    static func thumbnailSize(stepping size: Double, by delta: Double, range: ClosedRange<Double>) -> Double {
+        min(max(size + delta, range.lowerBound), range.upperBound)
+    }
+
+    /// Import modes every shot can use, in display order.
+    static func sharedImportModes(for shots: [Shot]) -> [ImportMode] {
+        guard !shots.isEmpty else { return [] }
+        return ImportMode.allCases.filter { mode in
+            shots.allSatisfy { $0.availableModes.contains(mode) }
+        }
+    }
+
+    /// The import mode every shot effectively uses, or nil when they differ or there are none.
+    static func commonImportMode(for shots: [Shot], effectiveMode: (Shot) -> ImportMode) -> ImportMode? {
+        guard let first = shots.first else { return nil }
+        let mode = effectiveMode(first)
+        return shots.allSatisfy { effectiveMode($0) == mode } ? mode : nil
+    }
+
+    /// "Remove from Keeps" when every shot is already kept, else "Keep".
+    static func pickTitle(for shots: [Shot], isPicked: (Shot) -> Bool) -> String {
+        !shots.isEmpty && shots.allSatisfy(isPicked) ? "Remove from Keeps" : "Keep"
+    }
+}
+
+/// Menu bar commands. Each menu is a small struct to keep type-checking fast.
 struct KeepsCommands: Commands {
     let model: GalleryModel
     @Environment(\.openWindow) private var openWindow
@@ -67,6 +138,51 @@ struct KeepsCommands: Commands {
             }
         }
 
+        KeepsFileCommands(model: model)
+        KeepsEditCommands(model: model)
+        KeepsPhotoCommands(model: model)
+        KeepsViewCommands(model: model)
+
+        CommandGroup(replacing: .help) {
+            Button("Keeps Help") {
+                openWindow(id: "help")
+            }
+            .keyboardShortcut("?", modifiers: .command)
+        }
+    }
+}
+
+/// File menu: adding folders, importing and exporting keeps, and the selected source.
+struct KeepsFileCommands: Commands {
+    let model: GalleryModel
+
+    /// The selected source when it is a mounted card.
+    private var selectedCard: URL? {
+        guard let volume = model.selectedVolume, model.volumes.contains(volume) else { return nil }
+        return volume
+    }
+
+    /// The selected source when it is a folder in the sidebar.
+    private var selectedFolder: URL? {
+        guard let folder = model.selectedVolume, model.folderSources.contains(folder) else { return nil }
+        return folder
+    }
+
+    /// Whether the selected source can change: not on the keeps screen, no transfer.
+    private var canChangeSource: Bool {
+        !model.showingSelectedPhotos && !model.isTransferring
+    }
+
+    private var ejectTitle: String {
+        guard let card = selectedCard else { return "Eject" }
+        return "Eject “\(card.lastPathComponent)”"
+    }
+
+    private var canTransferKeeps: Bool {
+        !model.filesToImport.isEmpty && !model.isTransferring
+    }
+
+    var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("Add Folder of Photos…") {
                 model.addFolderSources(PhotoFileActions.choosePhotoFolders())
@@ -74,20 +190,233 @@ struct KeepsCommands: Commands {
             .keyboardShortcut("o", modifiers: .command)
         }
 
-        CommandGroup(after: .pasteboard) {
-            Button("Select All") {
-                model.selectAllGalleryShots()
-            }
-            .keyboardShortcut("a", modifiers: .command)
-            .disabled(model.showingSelectedPhotos || model.sortedShots.isEmpty)
-        }
-
         CommandGroup(after: .importExport) {
-            Button("Import Selected Photos") {
+            Button("Import Keeps") {
                 model.importSelected()
             }
+            .keyboardShortcut("i", modifiers: [.command, .shift])
+            .disabled(!canTransferKeeps)
+
+            Button("Export Keeps…") {
+                exportKeeps()
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
+            .disabled(!canTransferKeeps)
+
+            Divider()
+
+            Button("Show in Finder") {
+                PhotoFileActions.showInFinder(model.commandShots.flatMap(\.files))
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(model.commandShots.isEmpty)
+
+            Button(ejectTitle) {
+                if let card = selectedCard {
+                    model.requestEject(card)
+                }
+            }
+            .keyboardShortcut("e", modifiers: .command)
+            .disabled(selectedCard == nil || !canChangeSource)
+
+            Button("Remove Folder from Sidebar") {
+                if let folder = selectedFolder {
+                    model.removeFolderSource(folder)
+                }
+            }
+            .disabled(selectedFolder == nil || !canChangeSource)
+        }
+    }
+
+    private func exportKeeps() {
+        guard let directory = PhotoFileActions.chooseExportFolder(fileCount: model.filesToImport.count) else {
+            return
+        }
+        model.exportSelected(to: directory)
+    }
+}
+
+/// Edit menu: copying file paths and clearing keeps. Select All is the standard command.
+struct KeepsEditCommands: Commands {
+    let model: GalleryModel
+
+    private var commandFiles: [PhotoFile] {
+        model.commandShots.flatMap(\.files)
+    }
+
+    var body: some Commands {
+        CommandGroup(after: .pasteboard) {
+            Button(commandFiles.count == 1 ? "Copy File Path" : "Copy File Paths") {
+                PhotoFileActions.copyPaths(commandFiles)
+            }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            .disabled(commandFiles.isEmpty)
+
+            Button("Clear Keeps") {
+                model.clearPicks()
+            }
+            .disabled(model.pickedCount == 0 || model.isTransferring)
+        }
+    }
+}
+
+/// Photo menu: the viewer, keeping, navigation, import format and photo info.
+struct KeepsPhotoCommands: Commands {
+    let model: GalleryModel
+
+    private var isViewerOpen: Bool {
+        model.openShotID != nil
+    }
+
+    /// The shot open in the viewer, or nil when the viewer is closed.
+    private var viewerShot: Shot? {
+        isViewerOpen ? model.commandShots.first : nil
+    }
+
+    private var commonImportMode: ImportMode? {
+        KeepsMenuRules.commonImportMode(for: model.commandShots) { model.effectiveMode(for: $0) }
+    }
+
+    var body: some Commands {
+        CommandMenu("Photo") {
+            if isViewerOpen {
+                Button("Close Viewer") {
+                    model.sendViewerCommand(.close)
+                }
+            } else {
+                Button("Open in Viewer") {
+                    model.openShotID = model.commandShots.first?.id
+                }
+                .disabled(model.commandShots.isEmpty)
+            }
+
+            Button(KeepsMenuRules.pickTitle(for: model.commandShots, isPicked: model.isPicked)) {
+                model.togglePickForCommandShots()
+            }
+            .keyboardShortcut("l", modifiers: .command)
+            .disabled(model.commandShots.isEmpty || (model.showingSelectedPhotos && model.isTransferring))
+
+            Divider()
+
+            Button("Previous Photo") {
+                model.sendViewerCommand(.previous)
+            }
+            .keyboardShortcut("[", modifiers: .command)
+            .disabled(!isViewerOpen)
+
+            Button("Next Photo") {
+                model.sendViewerCommand(.next)
+            }
+            .keyboardShortcut("]", modifiers: .command)
+            .disabled(!isViewerOpen)
+
+            Divider()
+
+            Button("Show JPEG or RAW Version") {
+                model.sendViewerCommand(.toggleVariant)
+            }
+            .disabled(viewerShot?.hasBoth != true)
+
+            Menu("Import Format") {
+                ForEach(KeepsMenuRules.sharedImportModes(for: model.commandShots)) { mode in
+                    Button {
+                        for shot in model.commandShots {
+                            model.setModeOverride(mode, for: shot)
+                        }
+                    } label: {
+                        if commonImportMode == mode {
+                            Label(mode.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(mode.displayName)
+                        }
+                    }
+                }
+            }
+            .disabled(model.commandShots.isEmpty)
+
+            Divider()
+
+            Button(model.showsPhotoInfo ? "Hide Photo Info" : "Show Photo Info") {
+                model.showsPhotoInfo.toggle()
+            }
             .keyboardShortcut("i", modifiers: .command)
-            .disabled(model.filesToImport.isEmpty || model.isTransferring)
+            .disabled(!isViewerOpen)
+        }
+    }
+}
+
+/// View menu: sidebar, zoom, sorting, the keeps screen and refresh.
+struct KeepsViewCommands: Commands {
+    let model: GalleryModel
+
+    private var isViewerOpen: Bool {
+        model.openShotID != nil
+    }
+
+    /// Whether a thumbnail size change of `delta` would change the size.
+    private func canStepThumbnails(by delta: Double) -> Bool {
+        KeepsMenuRules.thumbnailSize(
+            stepping: model.thumbnailSize,
+            by: delta,
+            range: GalleryModel.thumbnailSizeRange
+        ) != model.thumbnailSize
+    }
+
+    private func stepThumbnails(by delta: Double) {
+        model.thumbnailSize = KeepsMenuRules.thumbnailSize(
+            stepping: model.thumbnailSize,
+            by: delta,
+            range: GalleryModel.thumbnailSizeRange
+        )
+    }
+
+    var body: some Commands {
+        SidebarCommands()
+
+        CommandGroup(after: .sidebar) {
+            Button("Zoom In") {
+                if isViewerOpen {
+                    model.sendViewerCommand(.zoomIn)
+                } else {
+                    stepThumbnails(by: KeepsMenuRules.thumbnailStep)
+                }
+            }
+            .keyboardShortcut("+", modifiers: .command)
+            .disabled(!isViewerOpen && !canStepThumbnails(by: KeepsMenuRules.thumbnailStep))
+
+            Button("Zoom Out") {
+                if isViewerOpen {
+                    model.sendViewerCommand(.zoomOut)
+                } else {
+                    stepThumbnails(by: -KeepsMenuRules.thumbnailStep)
+                }
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            .disabled(!isViewerOpen && !canStepThumbnails(by: -KeepsMenuRules.thumbnailStep))
+
+            Button("Zoom to Fit") {
+                model.sendViewerCommand(.resetZoom)
+            }
+            .keyboardShortcut("0", modifiers: .command)
+            .disabled(!isViewerOpen)
+
+            Divider()
+
+            Menu("Sort By") {
+                Picker("Order", selection: Bindable(model).sortOrder) {
+                    ForEach(SortOrder.allCases) { order in
+                        Text(order.displayName).tag(order)
+                    }
+                }
+                .pickerStyle(.inline)
+
+                Picker("Direction", selection: Bindable(model).sortAscending) {
+                    Text("Ascending").tag(true)
+                    Text("Descending").tag(false)
+                }
+                .pickerStyle(.inline)
+            }
+            .disabled(isViewerOpen || model.showingSelectedPhotos)
         }
 
         CommandGroup(after: .toolbar) {
@@ -99,16 +428,10 @@ struct KeepsCommands: Commands {
                 model.selectedVolume == nil || model.isScanning || model.isRefreshing
             )
 
-            Button("Show Selected Photos") {
+            Button("Show Keeps") {
                 model.showingSelectedPhotos = true
             }
             .disabled(model.showingSelectedPhotos)
-        }
-
-        CommandGroup(after: .help) {
-            Button("Keeps Help and Shortcuts") {
-                model.showsHelp = true
-            }
         }
     }
 }

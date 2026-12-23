@@ -25,13 +25,9 @@
           ],
         },
       ],
-    }, {
-      "kind": "folder",
-      "path": "KeepsTests",
-      "target-membership": [
-        "KeepsTests",
-      ],
-    }, {
+    },
+    { "kind": "folder", "path": "KeepsTests", "target-membership": [ "KeepsTests" ] },
+    {
       "kind": "group",
       "name": "Products",
       "children": [
@@ -99,9 +95,7 @@
       "product": "Products/KeepsTests.xctest",
       "product-type": "bundle.unit-test",
       "dependencies": [
-        {
-          "target": "Keeps",
-        },
+        "Keeps",
       ],
       "build-phases": [
         "compile-sources",
@@ -179,7 +173,7 @@
     "GCC_WARN_UNUSED_VARIABLE": "YES",
     "IPHONEOS_DEPLOYMENT_TARGET": "27.3",
     "LOCALIZATION_PREFERS_STRING_CATALOGS": "YES",
-    "MACOSX_DEPLOYMENT_TARGET": "27.2.1",
+    "MACOSX_DEPLOYMENT_TARGET": "15.0",
     "MTL_ENABLE_DEBUG_INFO[config=Debug]": "INCLUDE_SOURCE",
     "MTL_ENABLE_DEBUG_INFO[config=Release]": "NO",
     "MTL_FAST_MATH": "YES",

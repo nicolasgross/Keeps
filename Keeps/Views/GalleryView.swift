@@ -5,16 +5,21 @@ import AppKit
 /// with name, capture date and pick badges.
 struct GalleryView: View {
     let model: GalleryModel
-    @State private var viewerIndex: Int?
     @State private var gridWidth: CGFloat = 0
     @FocusState private var isGalleryFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Space between grid cells, in points, both between rows and columns.
+    private let gridSpacing: CGFloat = 12
 
     /// Number of columns in the adaptive grid, used for up/down navigation.
     private var columnCount: Int {
-        let spacing: CGFloat = 12
-        let horizontalPadding: CGFloat = 16
-        let available = max(gridWidth - horizontalPadding, thumbnailWidth)
-        return max(1, Int((available + spacing) / (thumbnailWidth + spacing)))
+        GridInput.columnCount(
+            gridWidth: gridWidth,
+            thumbnailWidth: thumbnailWidth,
+            spacing: gridSpacing,
+            horizontalPadding: 16
+        )
     }
 
     /// Thumbnail cell width in points, set by the thumbnail-size setting.
@@ -36,22 +41,24 @@ struct GalleryView: View {
                 gallery(shots)
             }
         }
-        .overlay {
-            if model.isImporting {
-                ImportProgressOverlay(model: model)
+        .onChange(of: model.openShotID != nil && !shots.contains { $0.id == model.openShotID }) { _, isGone in
+            // The open photo disappeared from the source: close the viewer.
+            if isGone {
+                closeViewer()
             }
         }
     }
 
     private var emptyDescription: String {
         let location = model.selectedVolume?.lastPathComponent ?? "this location"
-        return "No supported JPEG or RAW photos were found in “\(location)”."
+        let message = "No supported JPEG or RAW photos were found in “\(location)”."
+        return [message, model.scanWarning].compactMap { $0 }.joined(separator: "\n")
     }
 
     private func gallery(_ shots: [Shot]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailWidth))], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailWidth), spacing: gridSpacing)], spacing: gridSpacing) {
                     ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
                         let isSelected = model.gallerySelectedShotIDs.contains(shot.id)
                         ZStack(alignment: .topTrailing) {
@@ -73,9 +80,12 @@ struct GalleryView: View {
                                     openViewer(at: index, in: shots)
                                 }
                             )
+                            .onDrag {
+                                GridInput.dragProvider(for: shot, model: model)
+                            }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(accessibilityLabel(for: shot))
-                            .accessibilityHint("Double-click to open in the full-screen viewer. Arrow keys or H J K L move the selection, and Space picks or unpicks.")
+                            .accessibilityHint("Double-click to open in the viewer. Arrow keys or H J K L move the selection, and Space adds to or removes from Keeps.")
                             .accessibilityAddTraits(.isButton)
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .accessibilityAction {
@@ -86,11 +96,11 @@ struct GalleryView: View {
                                 model.selectGalleryShot(shot)
                             }
                             .contextMenu {
-                                Button("Open in Full-Screen Viewer") {
+                                Button("Open in Viewer") {
                                     model.selectGalleryShot(shot)
                                     openViewer(at: index, in: shots)
                                 }
-                                Button(model.isPicked(shot) ? "Unpick" : "Pick") {
+                                Button(model.isPicked(shot) ? "Remove from Keeps" : "Keep") {
                                     model.selectGalleryShot(shot)
                                     model.togglePick(shot)
                                 }
@@ -100,7 +110,7 @@ struct GalleryView: View {
 
                             PickButton(
                                 isPicked: model.isPicked(shot),
-                                title: model.isPicked(shot) ? "Remove pick" : "Pick"
+                                title: model.isPicked(shot) ? "Remove from Keeps" : "Keep"
                             ) {
                                 model.togglePick(shot)
                                 isGalleryFocused = true
@@ -117,8 +127,12 @@ struct GalleryView: View {
             .contentMargins(.top, 8, for: .scrollContent)
             .onChange(of: model.galleryCurrentShotID) { _, newID in
                 guard let newID else { return }
-                withAnimation(.easeOut(duration: 0.12)) {
+                if reduceMotion {
                     proxy.scrollTo(newID, anchor: nil)
+                } else {
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        proxy.scrollTo(newID, anchor: nil)
+                    }
                 }
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
@@ -127,31 +141,26 @@ struct GalleryView: View {
                 gridWidth = newWidth
             }
             .focusable()
+            // Focus stays in the sidebar until a photo is clicked, so the
+            // grid must not take it when it appears.
             .focused($isGalleryFocused)
             .focusEffectDisabled()
             .onKeyPress(phases: [.down, .repeat]) { press in
-                handleKeyPress(press)
+                handleKeyPress(press, in: shots)
             }
-            .onAppear {
-                Task { @MainActor in
-                    isGalleryFocused = true
-                }
+            .onCommand(#selector(NSResponder.selectAll(_:))) {
+                model.selectAllGalleryShots()
             }
             .overlay {
-                if let index = viewerIndex, index < shots.count {
+                if let index = shots.firstIndex(where: { $0.id == model.openShotID }) {
                     FullScreenViewer(
                         model: model,
                         shots: shots,
                         index: Binding(
-                            get: { viewerIndex ?? 0 },
-                            set: { viewerIndex = $0 }
+                            get: { shots.firstIndex { $0.id == model.openShotID } ?? index },
+                            set: { model.openShotID = shots[$0].id }
                         ),
-                        onClose: {
-                            viewerIndex = nil
-                            Task { @MainActor in
-                                isGalleryFocused = true
-                            }
-                        }
+                        onClose: closeViewer
                     )
                 }
             }
@@ -159,72 +168,44 @@ struct GalleryView: View {
     }
 
     private func handleClick(on shot: Shot) {
-        let modifiers = NSEvent.modifierFlags
-        if modifiers.contains(.shift) {
-            model.extendGallerySelection(to: shot)
-        } else if modifiers.contains(.command) {
-            model.toggleGallerySelection(shot)
-        } else {
-            model.selectGalleryShot(shot)
-        }
+        GridInput.handleClick(on: shot, model: model)
         isGalleryFocused = true
     }
 
-    private func handleKeyPress(_ press: KeyPress) -> KeyPress.Result {
-        let modifiers = press.modifiers
-        if modifiers.contains(.command)
-            || modifiers.contains(.option)
-            || modifiers.contains(.control) {
-            if modifiers.contains(.command),
-               press.characters.lowercased() == "a" {
-                model.selectAllGalleryShots()
-                return .handled
-            }
-            return .ignored
-        }
+    private func handleKeyPress(_ press: KeyPress, in shots: [Shot]) -> KeyPress.Result {
+        GridInput.handleKeyPress(
+            press,
+            model: model,
+            columnCount: columnCount,
+            onOpen: { openCurrentShot(in: shots) },
+            onSpace: { model.togglePickForGallerySelection() }
+        )
+    }
 
-        let extending = modifiers.contains(.shift)
-        if press.key == .space {
-            guard !extending else { return .ignored }
-            model.togglePickForGallerySelection()
-            return .handled
-        }
-
-        let delta: Int?
-        if press.key == .leftArrow {
-            delta = -1
-        } else if press.key == .rightArrow {
-            delta = 1
-        } else if press.key == .upArrow {
-            delta = -columnCount
-        } else if press.key == .downArrow {
-            delta = columnCount
-        } else {
-            switch press.characters.lowercased() {
-            case "h": delta = -1
-            case "l": delta = 1
-            case "k": delta = -columnCount
-            case "j": delta = columnCount
-            default: delta = nil
-            }
-        }
-
-        guard let delta else { return .ignored }
-        return model.moveGallerySelection(by: delta, extending: extending)
-            ? .handled
-            : .ignored
+    /// Opens the current shot (Return) in the viewer.
+    private func openCurrentShot(in shots: [Shot]) {
+        guard let id = model.galleryCurrentShotID,
+              let index = shots.firstIndex(where: { $0.id == id }) else { return }
+        openViewer(at: index, in: shots)
     }
 
     private func openViewer(at index: Int, in shots: [Shot]) {
         guard shots.indices.contains(index) else { return }
-        viewerIndex = index
+        model.openShotID = shots[index].id
+    }
+
+    private func closeViewer() {
+        model.closeViewer(browsedShots: model.sortedShots)
+        Task { @MainActor in
+            isGalleryFocused = true
+        }
     }
 
     private func accessibilityLabel(for shot: Shot) -> String {
         var parts = [shot.baseName]
         parts.append(shot.hasBoth ? "RAW and JPEG" : shot.formatLabel)
         if model.isPicked(shot) {
-            parts.append("Picked")
+            parts.append("Kept")
         }
         if let date = model.shotDates[shot.id] {
             parts.append(date.formatted(date: .abbreviated, time: .shortened))

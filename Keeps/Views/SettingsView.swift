@@ -20,7 +20,7 @@ struct SettingsView: View {
             } header: {
                 Text("Import")
             } footer: {
-                Text("Used for every picked photo unless you change it per photo in the full-screen viewer.")
+                Text("Used for every Keep unless you change it per photo in the viewer.")
             }
 
             Section {

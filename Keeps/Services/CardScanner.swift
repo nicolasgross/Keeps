@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Errors that prevent a card or folder from being scanned.
@@ -16,6 +17,13 @@ nonisolated enum CardScannerError: LocalizedError {
             "Could not read “\(url.lastPathComponent)”: \(detail)"
         }
     }
+}
+
+/// Photos found on a card or folder.
+nonisolated struct CardScanResult: Sendable {
+    var files: [PhotoFile] = []
+    /// Subfolders left out because the app has no permission to read them.
+    var skippedFolders: [URL] = []
 }
 
 /// Finds removable volumes (SD cards) and scans them for photos.
@@ -63,7 +71,10 @@ nonisolated enum CardScanner {
 
     /// Recursively collects JPEG and RAW photo files on a volume, throwing
     /// a descriptive error when the volume is missing or cannot be read.
-    nonisolated static func scanPhotos(on volume: URL) throws -> [PhotoFile] {
+    /// Subfolders without read permission are skipped and reported. Any other
+    /// error (such as a card pulled out mid-scan) fails the scan, so a partial
+    /// result is never mistaken for deleted photos.
+    nonisolated static func scanPhotos(on volume: URL) throws -> CardScanResult {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: volume.path, isDirectory: &isDirectory) else {
             throw CardScannerError.missingSource(volume)
@@ -75,12 +86,18 @@ nonisolated enum CardScanner {
             throw CardScannerError.unreadableSource(volume, detail: "Permission denied.")
         }
 
+        var result = CardScanResult()
         var enumerationError: Error?
         guard let enumerator = FileManager.default.enumerator(
             at: volume,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles],
-            errorHandler: { _, error in
+            errorHandler: { url, error in
+                let isSource = url.standardizedFileURL.path == volume.standardizedFileURL.path
+                if !isSource, (error as? CocoaError)?.code == .fileReadNoPermission {
+                    result.skippedFolders.append(url)
+                    return true
+                }
                 enumerationError = error
                 return false
             }
@@ -88,14 +105,18 @@ nonisolated enum CardScanner {
             throw CardScannerError.unreadableSource(volume, detail: "Could not open the folder.")
         }
 
-        var files: [PhotoFile] = []
         for case let url as URL in enumerator {
             if Task.isCancelled { break }
             let ext = url.pathExtension.lowercased()
             guard PhotoFile.photoExtensions.contains(ext) else { continue }
             let kind: PhotoFile.Kind = PhotoFile.jpegExtensions.contains(ext) ? .jpeg : .raw
-            let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { Int64($0) }
-            files.append(PhotoFile(url: url, kind: kind, fileSize: fileSize))
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            result.files.append(PhotoFile(
+                url: url,
+                kind: kind,
+                fileSize: values?.fileSize.map { Int64($0) },
+                modificationDate: values?.contentModificationDate
+            ))
         }
 
         if let enumerationError {
@@ -106,28 +127,43 @@ nonisolated enum CardScanner {
         }
 
         // Sort by base name so RAW+JPEG pairs of a shot sit next to each other.
-        return files.sorted { $0.baseName < $1.baseName }
+        result.files.sort { $0.baseName < $1.baseName }
+        return result
     }
 }
 
-/// Polls /Volumes so the app reacts when a card is inserted or ejected.
+/// Listens for NSWorkspace mount, unmount and rename notifications so the app
+/// reacts when a card is inserted or ejected. Callbacks run on the main queue.
+@MainActor
 final class VolumeMonitor {
-    private var timer: DispatchSourceTimer?
     var onVolumesChanged: (() -> Void)?
+    private let center: NotificationCenter
+    private var observers: [NSObjectProtocol] = []
+
+    init(center: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+        self.center = center
+    }
 
     func start() {
         stop()
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now(), repeating: 2.0)
-        timer.setEventHandler { [weak self] in
-            self?.onVolumesChanged?()
+        let names: [Notification.Name] = [
+            NSWorkspace.didMountNotification,
+            NSWorkspace.didUnmountNotification,
+            NSWorkspace.didRenameVolumeNotification
+        ]
+        observers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.onVolumesChanged?()
+                }
+            }
         }
-        timer.resume()
-        self.timer = timer
     }
 
     func stop() {
-        timer?.cancel()
-        timer = nil
+        for observer in observers {
+            center.removeObserver(observer)
+        }
+        observers.removeAll()
     }
 }

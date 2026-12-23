@@ -1,0 +1,118 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+/// Click, keyboard and layout rules shared by the gallery and the picks grid.
+enum GridInput {
+    /// Number of columns an adaptive grid fits, used for up and down moves.
+    /// `horizontalPadding` is the total padding left and right of the grid.
+    static func columnCount(
+        gridWidth: CGFloat,
+        thumbnailWidth: CGFloat,
+        spacing: CGFloat,
+        horizontalPadding: CGFloat
+    ) -> Int {
+        let available = max(gridWidth - horizontalPadding, thumbnailWidth)
+        return max(1, Int((available + spacing) / (thumbnailWidth + spacing)))
+    }
+
+    /// Selects a shot on click: Shift extends the range, Command toggles it,
+    /// and a plain click selects only that shot.
+    static func handleClick(on shot: Shot, model: GalleryModel) {
+        let modifiers = NSEvent.modifierFlags
+        if modifiers.contains(.shift) {
+            model.extendGallerySelection(to: shot)
+        } else if modifiers.contains(.command) {
+            model.toggleGallerySelection(shot)
+        } else {
+            model.selectGalleryShot(shot)
+        }
+    }
+
+    /// Handles the keys both grids share: arrows and H J K L (Shift extends),
+    /// Return to open the current shot, Space through `onSpace`, and Command-A.
+    /// Returns `.ignored` for keys the grid does not use.
+    static func handleKeyPress(
+        _ press: KeyPress,
+        model: GalleryModel,
+        columnCount: Int,
+        onOpen: () -> Void,
+        onSpace: () -> Void
+    ) -> KeyPress.Result {
+        let modifiers = press.modifiers
+        if modifiers.contains(.command)
+            || modifiers.contains(.option)
+            || modifiers.contains(.control) {
+            if modifiers.contains(.command),
+               press.characters.lowercased() == "a" {
+                model.selectAllGalleryShots()
+                return .handled
+            }
+            return .ignored
+        }
+
+        if press.key == .return {
+            onOpen()
+            return .handled
+        }
+
+        let extending = modifiers.contains(.shift)
+        if press.key == .space {
+            guard !extending else { return .ignored }
+            onSpace()
+            return .handled
+        }
+
+        let delta: Int?
+        if press.key == .leftArrow {
+            delta = -1
+        } else if press.key == .rightArrow {
+            delta = 1
+        } else if press.key == .upArrow {
+            delta = -columnCount
+        } else if press.key == .downArrow {
+            delta = columnCount
+        } else {
+            switch press.characters.lowercased() {
+            case "h": delta = -1
+            case "l": delta = 1
+            case "k": delta = -columnCount
+            case "j": delta = columnCount
+            default: delta = nil
+            }
+        }
+
+        guard let delta else { return .ignored }
+        return model.moveGallerySelection(by: delta, extending: extending)
+            ? .handled
+            : .ignored
+    }
+}
+
+extension GridInput {
+    /// Drag provider for a shot's first file that the shot would import.
+    static func dragProvider(for shot: Shot, model: GalleryModel) -> NSItemProvider {
+        guard let file = model.filesToImport(from: [shot]).first ?? shot.thumbnailFile else {
+            return NSItemProvider()
+        }
+        return photoDragProvider(for: file)
+    }
+}
+
+/// Drag provider that hands Finder or another app a copy of `file`.
+/// The provider carries no file URL, so the original can never be moved.
+func photoDragProvider(for file: PhotoFile) -> NSItemProvider {
+    let url = file.url
+    let provider = NSItemProvider()
+    provider.suggestedName = url.deletingPathExtension().lastPathComponent
+    let type = UTType(filenameExtension: url.pathExtension) ?? .image
+    provider.registerFileRepresentation(
+        forTypeIdentifier: type.identifier,
+        fileOptions: [],
+        visibility: .all
+    ) { completion in
+        completion(url, false, nil)
+        return nil
+    }
+    return provider
+}

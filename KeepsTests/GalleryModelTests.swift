@@ -101,6 +101,29 @@ struct GalleryModelTests {
         #expect(shots[2].raw?.url.lastPathComponent == "C.NEF")
     }
 
+    @Test func sameNameInDifferentFoldersStaysSeparate() {
+        let source = URL(fileURLWithPath: "/Volumes/CARD")
+        let paths = ["DCIM/100/IMG_1.JPG", "DCIM/101/IMG_1.JPG", "DCIM/101/IMG_1.CR3", "DCIM/102/IMG_1.CR3"]
+        let files = paths.map {
+            PhotoFile(url: source.appendingPathComponent($0), kind: $0.hasSuffix("JPG") ? .jpeg : .raw, fileSize: nil)
+        }
+        let shots = GalleryModel.groupShots(files.reversed(), source: source)
+        #expect(shots.map(\.formatLabel) == ["JPEG", "RAW+JPEG", "RAW"])
+        #expect(Set(shots.map(\.id)).count == 3)
+        #expect(Set(shots.flatMap(\.files)) == Set(files))
+    }
+
+    @Test func extraFilesOfTheSameKindBecomeTheirOwnShots() {
+        let source = URL(fileURLWithPath: "/Volumes/CARD")
+        let files = [("A.JPG", PhotoFile.Kind.jpeg), ("A.jpeg", .jpeg), ("A.DNG", .raw), ("A.RW2", .raw)].map {
+            PhotoFile(url: source.appendingPathComponent($0.0), kind: $0.1, fileSize: nil)
+        }
+        let shots = GalleryModel.groupShots(files, source: source)
+        #expect(shots.count == 3)
+        #expect(Set(shots.map(\.id)).count == 3)
+        #expect(Set(shots.flatMap(\.files)) == Set(files))
+    }
+
     @Test func sortsByNameAndDirection() {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -187,6 +210,27 @@ struct GalleryModelTests {
         #expect(model.effectiveMode(for: rawOnly) == .rawOnly)
         model.setModeOverride(.jpegOnly, for: both)
         #expect(model.effectiveMode(for: both) == .jpegOnly)
+    }
+
+    @Test func formatCheckboxesAlwaysLeaveOneFormatIncluded() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let both = TestSupport.makeShot(baseName: "BOTH")
+        let jpegOnly = TestSupport.makeShot(baseName: "JPEG", hasRAW: false)
+
+        model.setImportsFile(false, kind: .raw, for: both)
+        #expect(model.effectiveMode(for: both) == .jpegOnly)
+        model.setImportsFile(false, kind: .jpeg, for: both)
+        #expect(model.effectiveMode(for: both) == .jpegOnly)
+        model.setImportsFile(true, kind: .raw, for: both)
+        #expect(model.effectiveMode(for: both) == .both)
+        model.setImportsFile(false, kind: .jpeg, for: both)
+        #expect(model.effectiveMode(for: both) == .rawOnly)
+
+        model.setImportsFile(false, kind: .jpeg, for: jpegOnly)
+        #expect(model.modeOverrides[jpegOnly.id] == nil)
+        #expect(model.effectiveMode(for: jpegOnly) == .jpegOnly)
     }
 
     @Test func filesToImportHonorsEachShotsEffectiveMode() {
@@ -461,6 +505,18 @@ struct GalleryModelTests {
         #expect(!model.isScanning)
     }
 
+    @Test func removingASourceDropsOverridesOfUnpickedShots() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let removed = TestSupport.makeShot(baseName: "A", source: URL(fileURLWithPath: "/photos/one"))
+        let kept = TestSupport.makeShot(baseName: "A", source: URL(fileURLWithPath: "/photos/two"))
+        model.setModeOverride(.jpegOnly, for: removed)
+        model.setModeOverride(.rawOnly, for: kept)
+        model.removeFolderSource(removed.source)
+        #expect(model.modeOverrides == [kept.id: .rawOnly])
+    }
+
     @Test func rescanDropsStalePicksAndMetadata() async throws {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -506,6 +562,32 @@ struct GalleryModelTests {
     }
 
     // MARK: Transfer workflow
+
+    @Test func removeImportedPicksUnpicksOnlyFullyImportedShots() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+
+        let done = TestSupport.makeShot(baseName: "IMG_0001")
+        let partial = TestSupport.makeShot(baseName: "IMG_0002")
+        let unrelated = TestSupport.makeShot(baseName: "IMG_0003")
+        for shot in [done, partial, unrelated] {
+            model.togglePick(shot)
+        }
+
+        let partialJPEG = partial.jpeg!.url
+        let imported = Set(done.files.map(\.url) + [partialJPEG])
+        let requested: [Shot.ID: [PhotoFile]] = [
+            done.id: done.files,
+            partial.id: partial.files,
+            unrelated.id: unrelated.files,
+        ]
+        model.removeImportedPicks(imported, requested: requested)
+
+        #expect(!model.isPicked(done))
+        #expect(model.isPicked(partial))
+        #expect(model.isPicked(unrelated))
+    }
 
     @Test func importAndExportGuardAgainstEachOtherAndEmptySelection() async throws {
         let (defaults, suiteName) = TestSupport.makeDefaults()
@@ -569,5 +651,284 @@ struct GalleryModelTests {
         #expect(model.statusNotice?.kind == .success)
         #expect(model.statusNotice?.message == "Exported 3 files to “Out”.")
         model.selectVolume(nil)
+    }
+
+    // MARK: Undo
+
+    /// An undo manager that makes each action its own step, as the window does.
+    private func makeUndoManager() -> UndoManager {
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        return manager
+    }
+
+    /// Runs `action` as one undo step.
+    private func undoStep(_ manager: UndoManager, _ action: () -> Void) {
+        manager.beginUndoGrouping()
+        action()
+        manager.endUndoGrouping()
+    }
+
+    @Test func undoAndRedoOfPickToggle() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let undo = makeUndoManager()
+        model.undoManager = undo
+        let shot = TestSupport.makeShot(baseName: "A")
+
+        undoStep(undo) { model.togglePick(shot) }
+        #expect(model.isPicked(shot))
+        #expect(undo.undoActionName == "Keep")
+        undo.undo()
+        #expect(!model.isPicked(shot))
+        #expect(undo.canRedo)
+        undo.redo()
+        #expect(model.isPicked(shot))
+    }
+
+    @Test func undoOfClearPicksRestoresEveryPick() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let shots = ["A", "B"].map { TestSupport.makeShot(baseName: $0) }
+        for shot in shots {
+            model.togglePick(shot)
+        }
+        let undo = makeUndoManager()
+        model.undoManager = undo
+
+        undoStep(undo) { model.clearPicks() }
+        #expect(model.pickedCount == 0)
+        #expect(undo.undoActionName == "Clear Keeps")
+        undo.undo()
+        #expect(model.pickedShots == Set(shots.map(\.id)))
+    }
+
+    @Test func undoOfRemoveFolderRestoresIndexPicksAndOverrides() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let first = URL(fileURLWithPath: "/photos/one")
+        let middle = URL(fileURLWithPath: "/photos/two")
+        let last = URL(fileURLWithPath: "/photos/three")
+        model.folderSources = [first, middle, last]
+        let shot = TestSupport.makeShot(baseName: "A", source: middle)
+        model.togglePick(shot)
+        model.setModeOverride(.jpegOnly, for: shot)
+        let undo = makeUndoManager()
+        model.undoManager = undo
+
+        undoStep(undo) { model.removeFolderSource(middle) }
+        #expect(model.folderSources == [first, last])
+        #expect(!model.isPicked(shot))
+        #expect(model.modeOverrides.isEmpty)
+
+        undo.undo()
+        #expect(model.folderSources == [first, middle, last])
+        #expect(model.isPicked(shot))
+        #expect(model.modeOverrides[shot.id] == .jpegOnly)
+        #expect(model.selectedVolume == nil)
+
+        undo.redo()
+        #expect(model.folderSources == [first, last])
+        #expect(!model.isPicked(shot))
+        #expect(model.modeOverrides.isEmpty)
+    }
+
+    @Test func importThatRemovesPicksClearsUndo() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let undo = makeUndoManager()
+        model.undoManager = undo
+        let shot = TestSupport.makeShot(baseName: "A")
+
+        undoStep(undo) { model.togglePick(shot) }
+        #expect(undo.canUndo)
+        model.removeImportedPicks(Set(shot.files.map(\.url)), requested: [shot.id: shot.files])
+        #expect(!model.isPicked(shot))
+        #expect(!undo.canUndo)
+    }
+
+    // MARK: Selection on the picks screen
+
+    @Test func selectedPhotosSelectionFollowsThePicks() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+
+        let root = try TestSupport.makeTemporaryDirectory("PicksSelection")
+        defer { TestSupport.remove(root) }
+        let folder = root.appendingPathComponent("Card")
+        for name in ["IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG", "IMG_0004.JPG"] {
+            _ = try TestSupport.writeFile(at: folder.appendingPathComponent(name))
+        }
+
+        model.addFolderSources([folder])
+        let scanned = await TestSupport.waitUntil { !model.isScanning && model.shots.count == 4 }
+        #expect(scanned)
+        let shots = model.sortedShots
+        for shot in shots {
+            model.togglePick(shot)
+        }
+
+        model.showingSelectedPhotos = true
+        #expect(model.visibleShots.map(\.id) == shots.map(\.id))
+        model.selectAllGalleryShots()
+        #expect(model.gallerySelectedShotIDs == Set(shots.map(\.id)))
+        #expect(model.galleryCurrentShotID == shots[0].id)
+
+        #expect(model.moveGallerySelection(by: 1, extending: false))
+        #expect(model.galleryCurrentShotID == shots[1].id)
+
+        // Removing the current shot selects the one that took its place.
+        model.togglePick(shots[1])
+        #expect(model.gallerySelectedShotIDs == [shots[2].id])
+        #expect(model.galleryCurrentShotID == shots[2].id)
+        #expect(model.gallerySelectionAnchorID == shots[2].id)
+
+        // Removing the last shot selects the new last shot.
+        #expect(model.moveGallerySelection(by: 1, extending: false))
+        #expect(model.galleryCurrentShotID == shots[3].id)
+        model.togglePick(shots[3])
+        #expect(model.galleryCurrentShotID == shots[2].id)
+
+        // Menu commands act on the selected picks.
+        model.selectGalleryShot(shots[0])
+        model.toggleGallerySelection(shots[2])
+        #expect(model.commandShots.map(\.id) == [shots[0].id, shots[2].id])
+        model.togglePickForCommandShots()
+        #expect(model.pickedCount == 0)
+        #expect(model.gallerySelectedShotIDs.isEmpty)
+        model.selectVolume(nil)
+    }
+
+    @Test func viewerClosesWhenTheSourceOrScreenChanges() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let shot = TestSupport.makeShot(baseName: "A")
+        model.shots = [shot]
+
+        model.openShotID = shot.id
+        model.showingSelectedPhotos = true
+        #expect(model.openShotID == nil)
+
+        model.showingSelectedPhotos = false
+        model.openShotID = shot.id
+        model.selectVolume(nil)
+        #expect(model.openShotID == nil)
+    }
+
+    @Test func closingTheViewerSelectsTheShotItShowedLast() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["A.JPG", "B.JPG", "C.JPG", "D.JPG"] {
+            _ = try TestSupport.writeFile(at: folder.appendingPathComponent(name))
+        }
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        let scanned = await TestSupport.waitUntil { !model.isScanning && model.shots.count == 4 }
+        #expect(scanned)
+        let shots = model.sortedShots
+
+        // Opened on the first shot, moved on to the third.
+        model.selectGalleryShot(shots[0])
+        model.openShotID = shots[0].id
+        model.openShotID = shots[2].id
+        model.closeViewer(browsedShots: shots)
+        #expect(model.openShotID == nil)
+        #expect(model.gallerySelectedShotIDs == [shots[2].id])
+        #expect(model.galleryCurrentShotID == shots[2].id)
+
+        // Closing without moving on keeps a selection of several shots.
+        model.toggleGallerySelection(shots[3])
+        let selection = model.gallerySelectedShotIDs
+        #expect(selection.count == 2)
+        model.openShotID = model.galleryCurrentShotID
+        model.closeViewer(browsedShots: shots)
+        #expect(model.gallerySelectedShotIDs == selection)
+
+        // A shot removed from the picks in the viewer: its neighbor is selected.
+        for shot in shots { model.togglePick(shot) }
+        model.showingSelectedPhotos = true
+        model.selectGalleryShot(shots[0])
+        model.openShotID = shots[1].id
+        model.togglePick(shots[1])
+        model.closeViewer(browsedShots: shots)
+        #expect(model.gallerySelectedShotIDs == [shots[2].id])
+        model.openShotID = shots[3].id
+        model.togglePick(shots[3])
+        model.closeViewer(browsedShots: shots)
+        #expect(model.gallerySelectedShotIDs == [shots[2].id])
+        model.selectVolume(nil)
+    }
+
+    @Test func viewerCommandsNeedAnOpenShotAndGetIncreasingIDs() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let shot = TestSupport.makeShot(baseName: "A")
+
+        model.sendViewerCommand(.next)
+        #expect(model.viewerRequest == nil)
+
+        model.openShotID = shot.id
+        model.sendViewerCommand(.zoomIn)
+        let first = model.viewerRequest
+        #expect(first?.command == .zoomIn)
+        model.sendViewerCommand(.next)
+        #expect(model.viewerRequest?.command == .next)
+        #expect((model.viewerRequest?.id ?? 0) > (first?.id ?? 0))
+
+        model.openShotID = nil
+        let last = model.viewerRequest
+        model.sendViewerCommand(.close)
+        #expect(model.viewerRequest == last)
+    }
+
+    @Test func menuCommandsActOnTheViewerShotOrTheGallerySelection() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let shots = ["A", "B", "C"].map { TestSupport.makeShot(baseName: $0) }
+        model.shots = shots
+
+        model.selectGalleryShot(shots[1])
+        model.toggleGallerySelection(shots[2])
+        #expect(model.commandShots.map(\.id) == [shots[1].id, shots[2].id])
+
+        model.openShotID = shots[0].id
+        #expect(model.commandShots.map(\.id) == [shots[0].id])
+        model.togglePickForCommandShots()
+        #expect(model.isPicked(shots[0]))
+        #expect(!model.isPicked(shots[1]))
+
+        model.openShotID = nil
+        model.togglePickForCommandShots()
+        #expect(model.isPicked(shots[1]))
+        #expect(model.isPicked(shots[2]))
+    }
+
+    // MARK: Eject
+
+    @Test func ejectAsksWhenPicksComeFromTheCardAndWaitsForTransfers() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let card = URL(fileURLWithPath: "/Volumes/TESTCARD")
+        model.volumes = [card]
+        model.togglePick(TestSupport.makeShot(baseName: "A", source: card))
+
+        model.isImporting = true
+        model.requestEject(card)
+        #expect(model.ejectConfirmation == nil)
+        model.isImporting = false
+
+        model.requestEject(card)
+        #expect(model.ejectConfirmation == card)
     }
 }

@@ -5,6 +5,7 @@ import AppKit
 struct ThumbnailView: View {
     let file: PhotoFile
     @State private var image: NSImage?
+    @State private var didFail = false
 
     var body: some View {
         Group {
@@ -15,11 +16,25 @@ struct ThumbnailView: View {
             } else {
                 Rectangle()
                     .fill(.quaternary)
-                    .overlay { ProgressView().controlSize(.small) }
+                    .overlay {
+                        if didFail {
+                            Image(systemName: "photo.badge.exclamationmark")
+                                .font(.title2)
+                                .foregroundStyle(.secondary)
+                                .help("No preview available for this photo")
+                                .accessibilityLabel("No preview available")
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                    }
             }
         }
         .task(id: file) {
-            image = await ThumbnailService.thumbnail(for: file)
+            didFail = false
+            let loaded = await ThumbnailService.thumbnail(for: file)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            didFail = loaded == nil
         }
     }
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Full-screen viewer for culling shots.
+/// Viewer for culling shots, shown over the whole window.
 /// Keyboard: ← / → or H / L navigate, Space or P picks, V toggles JPEG/RAW,
 /// I cycles import mode, X toggles the info sidebar, +/− zoom, 0 resets
 /// zoom, Esc closes.
@@ -25,7 +25,6 @@ struct FullScreenViewer: View {
     @State private var magnifyStartScale: CGFloat?
     @State private var magnifyStartOffset: CGSize = .zero
     @State private var canvasSize: CGSize = .zero
-    @State private var showInfoSidebar = false
     @State private var metadata: PhotoMetadata?
     @FocusState private var isViewerFocused: Bool
 
@@ -39,7 +38,7 @@ struct FullScreenViewer: View {
     }
 
     private var metadataTaskKey: String {
-        guard showInfoSidebar, let currentFile else { return "" }
+        guard model.showsPhotoInfo, let currentFile else { return "" }
         return currentFile.url.path
     }
 
@@ -105,7 +104,7 @@ struct FullScreenViewer: View {
                 bottomBar
             }
 
-            if showInfoSidebar {
+            if model.showsPhotoInfo {
                 Divider()
                 PhotoInfoSidebar(
                     shot: currentShot,
@@ -117,7 +116,10 @@ struct FullScreenViewer: View {
                 .transition(.move(edge: .trailing))
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Color.black)
+        // The hidden toolbar leaves the title bar's safe area behind. Extend
+        // the photo into it so the viewer uses the full window height.
+        .ignoresSafeArea(.container, edges: .top)
         .environment(\.colorScheme, .dark)
         .focusable()
         .focused($isViewerFocused)
@@ -126,10 +128,18 @@ struct FullScreenViewer: View {
             // Take keyboard focus away from the gallery behind us,
             // otherwise arrow keys are swallowed by the scroll view.
             isViewerFocused = true
+            // Showing the viewer can move the focus again, so take it once more.
+            Task { @MainActor in
+                isViewerFocused = true
+            }
             variantKind = currentShot.jpeg != nil ? .jpeg : .raw
         }
         .onChange(of: currentFile) {
             resetZoom()
+        }
+        .onChange(of: model.viewerRequest?.id) {
+            guard let command = model.viewerRequest?.command else { return }
+            perform(command)
         }
         .onKeyPress(.leftArrow) { navigate(by: -1); return .handled }
         .onKeyPress(.rightArrow) { navigate(by: 1); return .handled }
@@ -173,7 +183,7 @@ struct FullScreenViewer: View {
             }
         }
         .task(id: metadataTaskKey) {
-            guard showInfoSidebar, let currentFile else {
+            guard model.showsPhotoInfo, let currentFile else {
                 metadata = nil
                 return
             }
@@ -218,17 +228,17 @@ struct FullScreenViewer: View {
         Button {
             toggleInfoSidebar()
         } label: {
-            Image(systemName: showInfoSidebar ? "info.circle.fill" : "info.circle")
+            Image(systemName: model.showsPhotoInfo ? "info.circle.fill" : "info.circle")
                 .font(.system(size: 13, weight: .semibold))
                 .frame(width: 28, height: 28)
                 .background(.regularMaterial, in: Circle())
-                .foregroundStyle(showInfoSidebar ? Color.accentColor : Color.primary)
+                .foregroundStyle(model.showsPhotoInfo ? Color.accentColor : Color.primary)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(showInfoSidebar ? "Hide photo info (X)" : "Show photo info (X)")
-        .accessibilityLabel(showInfoSidebar ? "Hide photo info" : "Show photo info")
-        .accessibilityAddTraits(showInfoSidebar ? .isSelected : [])
+        .help(model.showsPhotoInfo ? "Hide photo info (X)" : "Show photo info (X)")
+        .accessibilityLabel(model.showsPhotoInfo ? "Hide photo info" : "Show photo info")
+        .accessibilityAddTraits(model.showsPhotoInfo ? .isSelected : [])
     }
 
     private var closeButton: some View {
@@ -284,8 +294,8 @@ struct FullScreenViewer: View {
                 .foregroundStyle(model.isPicked(currentShot) ? Color.red : Color.secondary)
         }
         .buttonStyle(.borderless)
-        .help(model.isPicked(currentShot) ? "Remove pick (P)" : "Pick (P)")
-        .accessibilityLabel(model.isPicked(currentShot) ? "Remove pick" : "Pick")
+        .help(model.isPicked(currentShot) ? "Remove from Keeps (P)" : "Keep (P)")
+        .accessibilityLabel(model.isPicked(currentShot) ? "Remove from Keeps" : "Keep")
     }
 
     /// File path status line at the bottom of the viewer.
@@ -573,6 +583,19 @@ struct FullScreenViewer: View {
 
     // MARK: Actions
 
+    /// Runs a command sent by a menu command to the open viewer.
+    private func perform(_ command: ViewerCommand) {
+        switch command {
+        case .zoomIn: zoom(by: 1.25)
+        case .zoomOut: zoom(by: 0.8)
+        case .resetZoom: resetZoom()
+        case .previous: navigate(by: -1)
+        case .next: navigate(by: 1)
+        case .toggleVariant: toggleVariant()
+        case .close: onClose()
+        }
+    }
+
     private func navigate(by offset: Int) {
         let newIndex = index + offset
         guard shots.indices.contains(newIndex) else { return }
@@ -591,7 +614,7 @@ struct FullScreenViewer: View {
     private func toggleInfoSidebar() {
         let animation: Animation? = reduceMotion ? nil : .easeInOut(duration: 0.18)
         withAnimation(animation) {
-            showInfoSidebar.toggle()
+            model.showsPhotoInfo.toggle()
         }
     }
 

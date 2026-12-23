@@ -1,12 +1,19 @@
 import SwiftUI
+import AppKit
 
-/// Overview of every picked shot across all cards and folders, with
+/// Overview of every kept shot across all cards and folders, with
 /// per-file sizes and a summary of what will be imported.
 struct SelectedPhotosView: View {
     let model: GalleryModel
-    @State private var showClearConfirmation = false
+    /// Kept shots taken when the viewer opens. Unkeeping inside the viewer must
+    /// not remove the photo being viewed, so the viewer works from this copy.
     @State private var viewerShots: [Shot] = []
-    @State private var viewerIndex: Int?
+    @State private var gridWidth: CGFloat = 0
+    @FocusState private var isGridFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Space between cards, in points, both between rows and columns.
+    private let gridSpacing: CGFloat = 14
 
     /// Card width matches the gallery thumbnail width for the same slider
     /// setting, so thumbnails scale identically in both views.
@@ -14,102 +21,71 @@ struct SelectedPhotosView: View {
         CGFloat(model.thumbnailSize)
     }
 
+    /// Number of columns in the adaptive grid, used for up/down navigation.
+    private var columnCount: Int {
+        GridInput.columnCount(
+            gridWidth: gridWidth,
+            thumbnailWidth: cardWidth,
+            spacing: gridSpacing,
+            horizontalPadding: 32
+        )
+    }
+
+    /// Position of the open shot in the viewer snapshot, or nil when closed.
+    private var viewerIndex: Int? {
+        guard let id = model.openShotID else { return nil }
+        return viewerShots.firstIndex { $0.id == id }
+    }
+
     var body: some View {
         let shots = model.pickedShotList
         let filesToImport = model.filesToImport(from: shots)
         VStack(spacing: 0) {
-            header(shots: shots)
-            Divider()
             content(shots: shots)
             Divider()
             footer(shots: shots, filesToImport: filesToImport)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
-            if model.isImporting {
-                ImportProgressOverlay(model: model)
-            } else if model.isExporting {
-                TransferProgressOverlay(
-                    title: "Exporting \(model.exportCompleted) of \(model.exportTotal)…",
-                    progress: .determinate(
-                        completed: model.exportCompleted,
-                        total: model.exportTotal
-                    ),
-                    cancelHelp: "Stop exporting before the next file",
-                    onCancel: { model.cancelExport() }
-                )
-            }
-        }
-        .overlay {
-            if let index = viewerIndex, viewerShots.indices.contains(index) {
+            if let index = viewerIndex {
                 FullScreenViewer(
                     model: model,
                     shots: viewerShots,
                     index: Binding(
-                        get: { viewerIndex ?? 0 },
-                        set: { viewerIndex = $0 }
+                        get: { viewerIndex ?? index },
+                        set: { model.openShotID = viewerShots[$0].id }
                     ),
-                    onClose: { viewerIndex = nil }
+                    onClose: closeViewer
                 )
             }
         }
-        .alert("Clear Selected Photos?", isPresented: $showClearConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear All", role: .destructive) {
-                model.clearPicks()
+        .onChange(of: model.openShotID) { oldID, newID in
+            // Menu commands can open the viewer too, so the snapshot is taken
+            // whenever the viewer opens rather than in a click handler.
+            guard oldID == nil, let newID else { return }
+            viewerShots = model.pickedShotList
+            if !viewerShots.contains(where: { $0.id == newID }) {
+                model.openShotID = nil
             }
-        } message: {
-            Text("Remove all \(shots.count) selected photos from the selection? Nothing on your cards or folders will be deleted.")
-        }
-        .alert(exportReport.title, isPresented: Binding(
-            get: { model.exportResult != nil },
-            set: { isPresented in
-                if !isPresented {
-                    model.exportResult = nil
-                }
-            }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(exportReport.message)
         }
     }
 
     private func openViewer(shots: [Shot], at index: Int) {
         guard shots.indices.contains(index) else { return }
-        viewerShots = shots
-        viewerIndex = index
+        model.openShotID = shots[index].id
     }
 
-    private var exportReport: TransferReport {
-        guard let result = model.exportResult else {
-            return TransferReport(title: "", message: "")
+    private func closeViewer() {
+        model.closeViewer(browsedShots: viewerShots)
+        Task { @MainActor in
+            isGridFocused = true
         }
-        return TransferReportFormatter.exportReport(result)
     }
 
-    // MARK: Header
-
-    private func header(shots: [Shot]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Selected Photos")
-                .font(.title2.weight(.semibold))
-            Text(summaryText(for: shots))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-    }
-
-    private func summaryText(for shots: [Shot]) -> String {
-        guard !shots.isEmpty else {
-            return "No photos selected"
-        }
-        let photoWord = shots.count == 1 ? "photo" : "photos"
-        let locationCount = Set(shots.map(\.source)).count
-        let locationWord = locationCount == 1 ? "location" : "locations"
-        return "\(shots.count) \(photoWord) from \(locationCount) \(locationWord)"
+    /// Removes the selected keeps, unless an import or export is running.
+    private func removeSelectedKeeps() {
+        guard !model.isTransferring else { return }
+        model.togglePickForGallerySelection()
     }
 
     // MARK: Content
@@ -118,30 +94,75 @@ struct SelectedPhotosView: View {
     private func content(shots: [Shot]) -> some View {
         if shots.isEmpty {
             ContentUnavailableView(
-                "No Selected Photos",
+                "No Keeps",
                 systemImage: "heart",
-                description: Text("Pick photos with the heart in any card or folder. Selections are kept when you switch locations and appear here.")
+                description: Text("Keep photos with the heart in any card or folder. They stay here when you switch locations.")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 14)], spacing: 14) {
-                    ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
-                        SelectedPhotoCell(
-                            model: model,
-                            shot: shot,
-                            date: model.shotDates[shot.id],
-                            isFolderSource: model.folderSources.contains(shot.source),
-                            width: cardWidth,
-                            isRemoveDisabled: model.isTransferring,
-                            onOpen: { openViewer(shots: shots, at: index) },
-                            onRemove: { model.togglePick(shot) }
-                        )
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: gridSpacing)], spacing: gridSpacing) {
+                        ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
+                            SelectedPhotoCell(
+                                model: model,
+                                shot: shot,
+                                date: model.shotDates[shot.id],
+                                isFolderSource: model.folderSources.contains(shot.source),
+                                isSelected: model.gallerySelectedShotIDs.contains(shot.id),
+                                width: cardWidth,
+                                isRemoveDisabled: model.isTransferring,
+                                onClick: { handleClick(on: shot) },
+                                onOpen: { openViewer(shots: shots, at: index) },
+                                onRemove: { model.togglePick(shot) }
+                            )
+                            .id(shot.id)
+                        }
+                    }
+                    .padding(16)
+                }
+                .onChange(of: model.galleryCurrentShotID) { _, newID in
+                    guard let newID else { return }
+                    if reduceMotion {
+                        proxy.scrollTo(newID, anchor: nil)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            proxy.scrollTo(newID, anchor: nil)
+                        }
                     }
                 }
-                .padding(16)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { newWidth in
+                    gridWidth = newWidth
+                }
+                .focusable()
+                // Focus stays in the sidebar until a photo is clicked, so the
+                // grid must not take it when it appears.
+                .focused($isGridFocused)
+                .focusEffectDisabled()
+                .onKeyPress(phases: [.down, .repeat]) { press in
+                    GridInput.handleKeyPress(
+                        press,
+                        model: model,
+                        columnCount: columnCount,
+                        onOpen: { model.openShotID = model.galleryCurrentShotID },
+                        onSpace: { removeSelectedKeeps() }
+                    )
+                }
+                .onDeleteCommand {
+                    removeSelectedKeeps()
+                }
+                .onCommand(#selector(NSResponder.selectAll(_:))) {
+                    model.selectAllGalleryShots()
+                }
             }
         }
+    }
+
+    private func handleClick(on shot: Shot) {
+        GridInput.handleClick(on: shot, model: model)
+        isGridFocused = true
     }
 
     // MARK: Footer
@@ -151,20 +172,23 @@ struct SelectedPhotosView: View {
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 if shots.isEmpty {
-                    Text("Nothing selected yet")
+                    Text("No Keeps yet")
                         .font(.callout.weight(.medium))
                 } else {
-                    Text("\(filesToImport.count) files · \(totalSize.formattedFileSize)")
+                    Text("\(filesToImport.count) \(filesToImport.count == 1 ? "file" : "files") · \(totalSize.formattedFileSize)")
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
                 }
-                Text("Sizes follow each photo's import mode.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if let formats = filesToImport.formatSummary {
+                    Text(formats)
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
-            Button("Clear Selection", role: .destructive) {
-                showClearConfirmation = true
+            Button("Clear Keeps", role: .destructive) {
+                model.clearPicks()
             }
             .disabled(shots.isEmpty || model.isTransferring)
             Button {
@@ -177,7 +201,7 @@ struct SelectedPhotosView: View {
                     Label("Export…", systemImage: "square.and.arrow.up")
                 }
             }
-            .help("Copy the selected files to a folder instead of importing into Photos")
+            .help("Copy the kept files to a folder instead of importing into Photos (⇧⌘E)")
             .disabled(filesToImport.isEmpty || model.isTransferring)
             Button {
                 model.importSelected()
@@ -189,7 +213,7 @@ struct SelectedPhotosView: View {
                     Label("Import (\(filesToImport.count))", systemImage: "photo.badge.plus")
                 }
             }
-            .keyboardShortcut(.defaultAction)
+            .help("Import the kept files into Photos (⇧⌘I)")
             .disabled(filesToImport.isEmpty || model.isTransferring)
         }
         .padding(16)
@@ -203,16 +227,18 @@ struct SelectedPhotosView: View {
     }
 }
 
-/// One picked shot: thumbnail, source location, capture date and the
+/// One kept shot: thumbnail, source location, capture date and the
 /// size of every file in the shot.
 private struct SelectedPhotoCell: View {
     let model: GalleryModel
     let shot: Shot
     let date: Date?
     let isFolderSource: Bool
+    let isSelected: Bool
     /// Card width in points, matching the gallery thumbnail width.
     let width: CGFloat
     let isRemoveDisabled: Bool
+    let onClick: () -> Void
     let onOpen: () -> Void
     let onRemove: () -> Void
 
@@ -225,19 +251,36 @@ private struct SelectedPhotoCell: View {
                     thumbnailFormat: model.thumbnailFormat,
                     width: width
                 )
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    onOpen()
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
+                        .padding(-4)
                 }
-                .help("Double-click to open in full-screen viewer")
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onClick()
+                }
+                .simultaneousGesture(
+                    TapGesture(count: 2).onEnded {
+                        onOpen()
+                    }
+                )
+                .onDrag {
+                    GridInput.dragProvider(for: shot, model: model)
+                }
+                .help("Double-click to open in viewer")
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(shot.baseName), double-click to open in full-screen viewer")
+                .accessibilityLabel("\(shot.baseName), Kept, double-click to open in viewer")
                 .accessibilityAddTraits(.isButton)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .accessibilityAction {
                     onOpen()
                 }
+                .accessibilityAction(named: "Select") {
+                    model.selectGalleryShot(shot)
+                }
 
-                PickButton(isPicked: true, title: "Remove from selection", action: onRemove)
+                PickButton(isPicked: true, title: "Remove from Keeps", action: onRemove)
                     .disabled(isRemoveDisabled)
             }
 
@@ -270,42 +313,18 @@ private struct SelectedPhotoCell: View {
                     .textSelection(.enabled)
             }
 
-            // Always show RAW and JPEG rows so cards with single-format
-            // shots keep the same height and aligned details.
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach([PhotoFile.Kind.raw, .jpeg], id: \.self) { kind in
-                    HStack(spacing: 4) {
-                        Text(kind.displayName)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 4)
-                        if let file = shot.file(kind: kind) {
-                            Text(file.formattedSize ?? "—")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        } else {
-                            Text("—")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                }
-            }
-            .padding(.top, 2)
-
-            ImportModeMenu(model: model, shot: shot, compact: true)
+            ImportFormatRows(model: model, shot: shot)
                 .padding(.top, 2)
         }
         .frame(width: width)
         .contextMenu {
-            Button("Open in Full-Screen Viewer") {
+            Button("Open in Viewer") {
                 onOpen()
             }
             Divider()
             shotFileMenuItems(for: shot)
             Divider()
-            Button("Remove from selection", role: .destructive, action: onRemove)
+            Button("Remove from Keeps", role: .destructive, action: onRemove)
                 .disabled(isRemoveDisabled)
         }
     }

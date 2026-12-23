@@ -1,73 +1,64 @@
 import SwiftUI
 
-/// Help sheet listing the viewer keyboard shortcuts and menu commands.
+/// Help window listing the keyboard shortcuts and menu commands.
 struct KeepsHelpView: View {
-    @Environment(\.dismiss) private var dismiss
-
     private let thumbnailShortcuts: [(String, String)] = [
         ("Click", "Select a photo"),
         ("⌘-click / ⇧-click", "Toggle a photo / select a range"),
         ("Arrow keys or H J K L", "Move the selection through the thumbnails"),
         ("⇧ + arrows or H J K L", "Extend the selection"),
         ("⌘A", "Select all photos in the current source"),
-        ("Space", "Pick or unpick the selected photos"),
-        ("Double-click", "Open the photo in the full-screen viewer"),
+        ("Space", "Keep or remove the selected photos"),
+        ("Return or double-click", "Open the photo in the viewer"),
+        ("Delete", "Remove the selected photos from Keeps (Keeps screen only)"),
+        ("⌘+ / ⌘-", "Make thumbnails larger or smaller"),
+        ("Drag a thumbnail out", "Copy the photo to Finder or another app"),
     ]
 
     private let viewerShortcuts: [(String, String)] = [
         ("← / → or H / L", "Previous or next photo"),
         ("↑ / ↓", "Previous or next photo"),
-        ("Space or P", "Pick or unpick the photo"),
+        ("Space or P", "Keep or remove the photo"),
         ("V", "Switch between JPEG and RAW preview"),
         ("I", "Cycle the import format (JPEG, RAW, RAW+JPEG)"),
-        ("X", "Show or hide photo info"),
-        ("+ / −", "Zoom in or out"),
-        ("0", "Reset zoom"),
+        ("X or ⌘I", "Show or hide photo info"),
+        ("⌘[ / ⌘]", "Previous or next photo"),
+        ("⌘+ / ⌘- / ⌘0", "Zoom in, zoom out, or zoom to fit"),
         ("Double-click", "Toggle zoom"),
         ("Esc", "Close the viewer"),
     ]
 
     private let appShortcuts: [(String, String)] = [
         ("⌘O", "Add a folder of photos"),
-        ("⌘I", "Import selected photos into Photos"),
+        ("⇧⌘I", "Import Keeps into Photos"),
+        ("⇧⌘E", "Export Keeps to a folder"),
+        ("⇧⌘R", "Show the current photos in Finder"),
+        ("⌘L", "Keep or remove the current photos"),
+        ("⌘E", "Eject the current card"),
         ("⌘R", "Refresh the current card or folder"),
+        ("⌘Z", "Undo Keeps or folder removal"),
+        ("⌘?", "Open this help"),
         ("⌘,", "Open Settings"),
     ]
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Keeps Help")
-                    .font(.headline)
-                Spacer()
-                Button("Done") {
-                    dismiss()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                shortcutSection("Thumbnails", items: thumbnailShortcuts)
+                shortcutSection("Viewer", items: viewerShortcuts)
+                shortcutSection("Menus & App", items: appShortcuts)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Keeps")
+                        .font(.subheadline.weight(.semibold))
+                    Text("Keeps are removed once their photos are imported. Otherwise, Keeps and per-photo import settings last until the app quits. If at least one Keep exists, the app asks for confirmation before quitting.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .keyboardShortcut(.defaultAction)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
-
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    shortcutSection("Thumbnail View", items: thumbnailShortcuts)
-                    shortcutSection("Full-Screen Viewer", items: viewerShortcuts)
-                    shortcutSection("Menus & App", items: appShortcuts)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Selections")
-                            .font(.subheadline.weight(.semibold))
-                        Text("Picks and per-photo import settings last until Keeps quits. If at least one photo is selected, Keeps asks for confirmation before quitting.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(width: 580, height: 700)
     }

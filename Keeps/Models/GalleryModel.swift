@@ -79,10 +79,27 @@ final class GalleryModel {
 
     /// Whether the sidebar is showing the Selected Photos overview instead
     /// of a card or folder. Kept in the model so menu commands can navigate.
-    var showingSelectedPhotos = false
+    /// Switching screens clears the gallery selection and closes the viewer.
+    var showingSelectedPhotos = false {
+        didSet {
+            guard showingSelectedPhotos != oldValue else { return }
+            clearGallerySelection()
+            openShotID = nil
+        }
+    }
 
-    /// Whether the Help sheet is presented.
-    var showsHelp = false
+    /// Shot open in the viewer, in either grid. Cleared when the card or
+    /// folder changes; a refresh keeps it open.
+    var openShotID: Shot.ID?
+    /// Whether the viewer shows the photo info sidebar.
+    var showsPhotoInfo = false
+
+    /// Viewer actions that menu commands can send to the open viewer.
+    private(set) var viewerRequest: ViewerRequest?
+    private var lastViewerRequestID = 0
+
+    /// Undo for pick and folder changes, set by the window's undo manager.
+    @ObservationIgnored weak var undoManager: UndoManager?
 
     /// Brief, non-modal success/status message shown as a toast.
     var statusNotice: StatusNotice?
@@ -108,8 +125,11 @@ final class GalleryModel {
     var isRefreshing = false
     /// Human-readable reason the selected card or folder could not be read.
     var scanError: String?
+    /// Set when the selected source was read but some folders were skipped.
+    var scanWarning: String?
     private var scanTask: Task<Void, Never>?
     private var datesTask: Task<Void, Never>?
+    private static let maxConcurrentDateReads = 4
 
     /// Every shot scanned this session, across all cards and folders,
     /// so selections from other locations stay available when switching.
@@ -201,6 +221,12 @@ final class GalleryModel {
         }
     }
 
+    /// The list on screen, which gallery selection and menu commands act on:
+    /// the picks on the Selected Photos screen, else the sorted gallery.
+    var visibleShots: [Shot] {
+        showingSelectedPhotos ? pickedShotList : sortedShots
+    }
+
     // MARK: Folder sources
 
     private func addFolderSource(_ url: URL) {
@@ -225,23 +251,54 @@ final class GalleryModel {
         return !exists || !isDirectory.boolValue
     }
 
+    /// Removes a folder source with its picks and overrides. Undo puts it back.
     func removeFolderSource(_ url: URL) {
-        folderSources.removeAll { $0 == url }
+        let index = folderSources.firstIndex(of: url)
+        let previousOrder = showingSelectedPhotos ? visibleShots : []
+        let savedPicks = pickedShots.filter { $0.source == url }
+        let savedOverrides = modeOverrides.filter { $0.key.source == url }
+
+        if let index {
+            folderSources.remove(at: index)
+        }
         removePicks(from: [url])
         if selectedVolume == url {
             selectVolume(nil)
         }
+        pruneGallerySelection(previousOrder: previousOrder)
+
+        // A URL that was never a folder source has nothing to put back.
+        guard let index else { return }
+        undoManager?.registerUndo(withTarget: self) { model in
+            model.restoreFolderSource(url, at: index, picks: savedPicks, overrides: savedOverrides)
+        }
+        undoManager?.setActionName("Remove Folder")
+    }
+
+    /// Undo of `removeFolderSource`: puts the folder back without selecting it.
+    private func restoreFolderSource(
+        _ url: URL,
+        at index: Int,
+        picks: Set<Shot.ID>,
+        overrides: [Shot.ID: ImportMode]
+    ) {
+        guard !folderSources.contains(url) else { return }
+        folderSources.insert(url, at: min(index, folderSources.count))
+        pickedShots.formUnion(picks)
+        modeOverrides.merge(overrides) { _, saved in saved }
+
+        undoManager?.registerUndo(withTarget: self) { model in
+            model.removeFolderSource(url)
+        }
+        undoManager?.setActionName("Remove Folder")
     }
 
     /// Drops picks and per-shot overrides from locations that are gone.
     private func removePicks(from sources: [URL]) {
-        let removed = pickedShots.filter { shotID in
-            sources.contains { shotID.source == $0 }
-        }
-        for id in removed {
-            pickedShots.remove(id)
-            modeOverrides[id] = nil
-        }
+        pickedShots = pickedShots.filter { !sources.contains($0.source) }
+        // Unpicked shots can have overrides too. Leaving them behind would
+        // apply them to a different card that has the same name.
+        modeOverrides = modeOverrides.filter { !sources.contains($0.key.source) }
     }
 
     // MARK: Volumes
@@ -274,7 +331,12 @@ final class GalleryModel {
         }
 
         // Picks from an ejected card or removed folder can no longer be imported.
-        removePicks(from: ejectedVolumes)
+        if !ejectedVolumes.isEmpty {
+            let previousOrder = showingSelectedPhotos ? visibleShots : []
+            removePicks(from: ejectedVolumes)
+            undoManager?.removeAllActions(withTarget: self)
+            pruneGallerySelection(previousOrder: previousOrder)
+        }
 
         // Open a camera card automatically when nothing is selected,
         // so inserting the SD card is all the user has to do.
@@ -290,7 +352,9 @@ final class GalleryModel {
         selectedVolume = volume
         shots = []
         scanError = nil
+        scanWarning = nil
         clearGallerySelection()
+        openShotID = nil
         // Picks, mode overrides and cached dates are intentionally kept:
         // the user can curate across several cards and folders before importing.
         scanTask?.cancel()
@@ -309,6 +373,46 @@ final class GalleryModel {
         }
     }
 
+    // MARK: Eject
+
+    /// Card waiting for confirmation before ejecting, because picks come from it.
+    var ejectConfirmation: URL?
+
+    /// Ejects a card right away, or asks first when picks come from it.
+    func requestEject(_ volume: URL) {
+        guard !isTransferring, volumes.contains(volume) else { return }
+        if pickedShots.contains(where: { $0.source == volume }) {
+            ejectConfirmation = volume
+        } else {
+            eject(volume)
+        }
+    }
+
+    /// Unmounts and ejects a card. Its picks are removed once refreshVolumes
+    /// sees the card is gone.
+    func eject(_ volume: URL) {
+        guard !isTransferring else { return }
+        ejectConfirmation = nil
+        if selectedVolume == volume {
+            selectVolume(nil)
+        }
+        FileManager.default.unmountVolume(
+            at: volume,
+            options: [.allPartitionsAndEjectDisk, .withoutUI]
+        ) { @Sendable [weak self] error in
+            let message = error?.localizedDescription
+            Task { @MainActor [weak self] in
+                if let message {
+                    self?.showStatusNotice(
+                        "Couldn’t eject “\(volume.lastPathComponent)”: \(message)",
+                        kind: .warning
+                    )
+                }
+                self?.refreshVolumes()
+            }
+        }
+    }
+
     /// Re-scans the selected card or folder for files added or removed
     /// since it was opened, keeping the current gallery visible meanwhile.
     func refreshSelectedSource() {
@@ -323,19 +427,20 @@ final class GalleryModel {
     }
 
     private enum ScanOutcome: Sendable {
-        case success([PhotoFile])
+        case success(CardScanResult)
         case failure(String)
     }
 
     private func scan(_ volume: URL) async {
-        let outcome = await Task.detached(priority: .userInitiated) { () -> ScanOutcome in
+        let outcome = await runInBackground(priority: .userInitiated) { () -> ScanOutcome in
             do {
                 return .success(try CardScanner.scanPhotos(on: volume))
             } catch {
                 return .failure(error.localizedDescription)
             }
-        }.value
+        }
         guard !Task.isCancelled, selectedVolume == volume else { return }
+        let previousOrder = showingSelectedPhotos ? visibleShots : []
 
         isScanning = false
         isRefreshing = false
@@ -344,7 +449,8 @@ final class GalleryModel {
         switch outcome {
         case .success(let scanned):
             scanError = nil
-            let grouped = Self.groupShots(scanned, source: volume)
+            updateScanWarning(skippedFolders: scanned.skippedFolders)
+            let grouped = Self.groupShots(scanned.files, source: volume)
             shots = grouped
             for shot in grouped {
                 knownShots[shot.id] = shot
@@ -355,9 +461,22 @@ final class GalleryModel {
             datesTask?.cancel()
             datesTask = nil
             scanError = message
+            scanWarning = nil
             shots = []
         }
-        pruneGallerySelection()
+        pruneGallerySelection(previousOrder: previousOrder)
+    }
+
+    private func updateScanWarning(skippedFolders: [URL]) {
+        guard let first = skippedFolders.first else {
+            scanWarning = nil
+            return
+        }
+        let warning = skippedFolders.count == 1
+            ? "Skipped the folder “\(first.lastPathComponent)” because Keeps has no permission to read it."
+            : "Skipped \(skippedFolders.count) folders because Keeps has no permission to read them."
+        scanWarning = warning
+        showStatusNotice(warning, kind: .warning)
     }
 
     /// Drops picks, overrides and cached metadata for shots that no longer
@@ -365,25 +484,45 @@ final class GalleryModel {
     private func reconcileSource(_ source: URL, with grouped: [Shot]) {
         let currentIDs = Set(grouped.map(\.id))
         let staleIDs = knownShots.keys.filter { $0.source == source && !currentIDs.contains($0) }
+        guard !staleIDs.isEmpty else { return }
         for id in staleIDs {
             knownShots[id] = nil
             pickedShots.remove(id)
             modeOverrides[id] = nil
             shotDates[id] = nil
         }
+        // Undo must not bring back picks of shots that are gone.
+        undoManager?.removeAllActions(withTarget: self)
     }
 
-    /// Groups scanned files into shots (one JPEG + one RAW per base name).
+    /// Groups scanned files into shots: one JPEG + one RAW that share a base
+    /// name and a folder. Cameras restart numbering in new DCIM folders, so the
+    /// same name in another folder is an unrelated photo. Extra files of the
+    /// same kind become shots of their own, so no file is ever left out.
     static func groupShots(_ files: [PhotoFile], source: URL) -> [Shot] {
-        let grouped = Dictionary(grouping: files, by: \.baseName)
-        return grouped.keys.sorted().map { key in
-            let group = grouped[key]!
-            return Shot(
-                source: source,
-                baseName: key,
-                jpeg: group.first { $0.kind == .jpeg },
-                raw: group.first { $0.kind == .raw }
-            )
+        struct Key: Hashable {
+            let baseName: String
+            let folder: String
+        }
+        let grouped = Dictionary(grouping: files) {
+            Key(baseName: $0.baseName, folder: $0.url.deletingLastPathComponent().path)
+        }
+        let keys = grouped.keys.sorted { ($0.baseName, $0.folder) < ($1.baseName, $1.folder) }
+        return keys.flatMap { key -> [Shot] in
+            let group = grouped[key]!.sorted { $0.url.lastPathComponent < $1.url.lastPathComponent }
+            let jpegs = group.filter { $0.kind == .jpeg }
+            let raws = group.filter { $0.kind == .raw }
+            let main = Shot(source: source, baseName: key.baseName, jpeg: jpegs.first, raw: raws.first)
+            let extras = (jpegs.dropFirst() + raws.dropFirst()).map { file in
+                Shot(
+                    source: source,
+                    baseName: key.baseName,
+                    jpeg: file.kind == .jpeg ? file : nil,
+                    raw: file.kind == .raw ? file : nil,
+                    variant: file.url.lastPathComponent
+                )
+            }
+            return [main] + extras
         }
     }
 
@@ -393,18 +532,30 @@ final class GalleryModel {
         datesTask?.cancel()
         datesTask = Task { [weak self] in
             await withTaskGroup(of: (Shot.ID, Date?).self) { group in
-                for shot in shots {
-                    guard let file = shot.thumbnailFile else { continue }
+                var remaining = shots.makeIterator()
+                // Read a few files at a time, so cancelling stops promptly and
+                // thumbnails still get their share of a slow card reader.
+                func addNext() {
+                    guard let shot = remaining.next() else { return }
                     group.addTask {
-                        (shot.id, await MetadataService.captureDate(for: file))
+                        guard let file = shot.thumbnailFile else { return (shot.id, nil) }
+                        return (shot.id, await MetadataService.captureDate(for: file))
                     }
+                }
+                for _ in 0..<Self.maxConcurrentDateReads {
+                    addNext()
                 }
                 for await (id, date) in group {
                     guard !Task.isCancelled,
                           let self,
-                          let date,
-                          self.selectedVolume == source else { continue }
-                    self.shotDates[id] = date
+                          self.selectedVolume == source else {
+                        group.cancelAll()
+                        return
+                    }
+                    if let date {
+                        self.shotDates[id] = date
+                    }
+                    addNext()
                 }
             }
         }
@@ -417,10 +568,35 @@ final class GalleryModel {
     }
 
     func togglePick(_ shot: Shot) {
-        if pickedShots.contains(shot.id) {
-            pickedShots.remove(shot.id)
+        togglePicks(for: [shot])
+    }
+
+    /// Applies a pick change as one undoable step. Only shots whose pick
+    /// state really changes count; with none, nothing is registered.
+    private func changePicks(adding: Set<Shot.ID>, removing: Set<Shot.ID>, actionName: String) {
+        let added = adding.subtracting(pickedShots)
+        let removed = removing.intersection(pickedShots)
+        guard !added.isEmpty || !removed.isEmpty else { return }
+        let previousOrder = showingSelectedPhotos ? visibleShots : []
+
+        pickedShots.formUnion(added)
+        pickedShots.subtract(removed)
+        undoManager?.registerUndo(withTarget: self) { model in
+            model.changePicks(adding: removed, removing: added, actionName: actionName)
+        }
+        undoManager?.setActionName(actionName)
+        pruneGallerySelection(previousOrder: previousOrder)
+    }
+
+    /// Picks all `shots`, or unpicks them all when every one is already
+    /// picked. A mixed set is picked in full.
+    private func togglePicks(for shots: [Shot]) {
+        guard !shots.isEmpty else { return }
+        let ids = Set(shots.map(\.id))
+        if shots.allSatisfy({ pickedShots.contains($0.id) }) {
+            changePicks(adding: [], removing: ids, actionName: "Remove from Keeps")
         } else {
-            pickedShots.insert(shot.id)
+            changePicks(adding: ids, removing: [], actionName: "Keep")
         }
     }
 
@@ -445,6 +621,18 @@ final class GalleryModel {
         }
     }
 
+    /// Includes or leaves out one format of a shot that has both.
+    /// The last included format cannot be left out.
+    func setImportsFile(_ isIncluded: Bool, kind: PhotoFile.Kind, for shot: Shot) {
+        guard shot.hasBoth else { return }
+        let mode = effectiveMode(for: shot)
+        if isIncluded, !mode.wants(kind) {
+            setModeOverride(.both, for: shot)
+        } else if !isIncluded, mode == .both {
+            setModeOverride(kind == .raw ? .jpegOnly : .rawOnly, for: shot)
+        }
+    }
+
     // MARK: Gallery selection
 
     /// Selects only `shot` in the thumbnail grid.
@@ -461,7 +649,7 @@ final class GalleryModel {
             if galleryCurrentShotID == shot.id {
                 galleryCurrentShotID = gallerySelectionAnchorID.flatMap {
                     gallerySelectedShotIDs.contains($0) ? $0 : nil
-                } ?? sortedShots.first { gallerySelectedShotIDs.contains($0.id) }?.id
+                } ?? visibleShots.first { gallerySelectedShotIDs.contains($0.id) }?.id
             }
             if let anchor = gallerySelectionAnchorID,
                !gallerySelectedShotIDs.contains(anchor) {
@@ -478,7 +666,7 @@ final class GalleryModel {
 
     /// Selects the contiguous range from the anchor to `shot` (Shift-click).
     func extendGallerySelection(to shot: Shot) {
-        let shots = sortedShots
+        let shots = visibleShots
         guard let targetIndex = shots.firstIndex(where: { $0.id == shot.id }) else { return }
         let anchorID = gallerySelectionAnchorID ?? galleryCurrentShotID ?? shot.id
         let anchorIndex = shots.firstIndex(where: { $0.id == anchorID }) ?? targetIndex
@@ -490,7 +678,7 @@ final class GalleryModel {
 
     /// Selects every shot in the current source (⌘A).
     func selectAllGalleryShots() {
-        let shots = sortedShots
+        let shots = visibleShots
         guard let first = shots.first else { return }
         gallerySelectedShotIDs = Set(shots.map(\.id))
         if let current = galleryCurrentShotID,
@@ -507,7 +695,7 @@ final class GalleryModel {
     /// Returns false when there is nowhere to move.
     @discardableResult
     func moveGallerySelection(by delta: Int, extending: Bool) -> Bool {
-        let shots = sortedShots
+        let shots = visibleShots
         guard let first = shots.first else { return false }
         guard let currentID = galleryCurrentShotID,
               let currentIndex = shots.firstIndex(where: { $0.id == currentID }) else {
@@ -537,16 +725,12 @@ final class GalleryModel {
     /// is already picked, unpicks them all; otherwise (including a mixed
     /// selection) picks them all.
     func togglePickForGallerySelection() {
-        let shots = sortedShots.filter { gallerySelectedShotIDs.contains($0.id) }
-        guard !shots.isEmpty else { return }
-        let allPicked = shots.allSatisfy { pickedShots.contains($0.id) }
-        for shot in shots {
-            if allPicked {
-                pickedShots.remove(shot.id)
-            } else {
-                pickedShots.insert(shot.id)
-            }
-        }
+        togglePicks(for: visibleShots.filter { gallerySelectedShotIDs.contains($0.id) })
+    }
+
+    /// Toggles picks for the shots that menu commands act on (see `commandShots`).
+    func togglePickForCommandShots() {
+        togglePicks(for: commandShots)
     }
 
     private func clearGallerySelection() {
@@ -555,12 +739,24 @@ final class GalleryModel {
         gallerySelectionAnchorID = nil
     }
 
-    /// Drops selected shots that are no longer in the current source.
-    private func pruneGallerySelection() {
-        let valid = Set(shots.map(\.id))
+    /// Drops selected shots that left the visible list. On the Selected Photos
+    /// screen, when the current shot left, the shot now at its old position
+    /// is selected instead, so repeated keyboard removal keeps working.
+    private func pruneGallerySelection(previousOrder: [Shot] = []) {
+        let list = visibleShots
+        let valid = Set(list.map(\.id))
+        if showingSelectedPhotos, let current = galleryCurrentShotID, !valid.contains(current) {
+            guard !list.isEmpty else {
+                clearGallerySelection()
+                return
+            }
+            let position = previousOrder.firstIndex { $0.id == current } ?? 0
+            selectGalleryShot(list[min(position, list.count - 1)])
+            return
+        }
         gallerySelectedShotIDs.formIntersection(valid)
         if let current = galleryCurrentShotID, !valid.contains(current) {
-            galleryCurrentShotID = sortedShots.first {
+            galleryCurrentShotID = list.first {
                 gallerySelectedShotIDs.contains($0.id)
             }?.id
         }
@@ -570,6 +766,43 @@ final class GalleryModel {
         if gallerySelectedShotIDs.isEmpty {
             clearGallerySelection()
         }
+    }
+
+    // MARK: Viewer commands
+
+    /// Shots that menu commands act on: the shot open in the viewer, else the
+    /// selected shots on screen, in display order.
+    var commandShots: [Shot] {
+        if let openShotID {
+            guard let shot = knownShots[openShotID] ?? shots.first(where: { $0.id == openShotID }) else {
+                return []
+            }
+            return [shot]
+        }
+        return visibleShots.filter { gallerySelectedShotIDs.contains($0.id) }
+    }
+
+    /// Closes the viewer and selects the shot it showed last in the grid.
+    /// `browsedShots` are the shots the viewer moved through. If the last one
+    /// is no longer in the grid, because it was removed from the picks in the
+    /// viewer, the next remaining one is selected, else the previous one.
+    func closeViewer(browsedShots: [Shot]) {
+        guard let id = openShotID else { return }
+        openShotID = nil
+        guard let index = browsedShots.firstIndex(where: { $0.id == id }) else { return }
+        let visibleIDs = Set(visibleShots.map(\.id))
+        let candidates = Array(browsedShots[index...]) + browsedShots[..<index].reversed()
+        guard let shot = candidates.first(where: { visibleIDs.contains($0.id) }) else { return }
+        // Closing without moving on keeps a selection of several shots.
+        if galleryCurrentShotID == shot.id, gallerySelectedShotIDs.contains(shot.id) { return }
+        selectGalleryShot(shot)
+    }
+
+    /// Sends a command to the open viewer. Ignored when no shot is open.
+    func sendViewerCommand(_ command: ViewerCommand) {
+        guard openShotID != nil else { return }
+        lastViewerRequestID += 1
+        viewerRequest = ViewerRequest(id: lastViewerRequestID, command: command)
     }
 
     /// Every picked shot across all locations, grouped by source name.
@@ -605,7 +838,7 @@ final class GalleryModel {
     }
 
     func clearPicks() {
-        pickedShots.removeAll()
+        changePicks(adding: [], removing: pickedShots, actionName: "Clear Keeps")
     }
 
     // MARK: Notices
@@ -631,6 +864,10 @@ final class GalleryModel {
         let toImport = filesToImport
         guard !toImport.isEmpty else { return }
         let album = effectiveAlbumTitle
+        // What each picked shot asked for, so finished picks can be removed afterwards.
+        let requested = Dictionary(uniqueKeysWithValues: pickedShotList.map {
+            ($0.id, filesToImport(from: [$0]))
+        })
 
         isImporting = true
         importError = nil
@@ -653,7 +890,7 @@ final class GalleryModel {
                     }
                 }
                 guard let self else { return }
-                self.finishImport(with: result, requestedCount: toImport.count)
+                self.finishImport(with: result, requested: requested)
             } catch is CancellationError {
                 self?.finishCancelledImport()
             } catch {
@@ -662,23 +899,44 @@ final class GalleryModel {
         }
     }
 
-    /// Cancels an in-progress import before the next file is added.
+    /// Cancels an in-progress import before the next batch is added.
     func cancelImport() {
         importTask?.cancel()
     }
 
-    private func finishImport(with result: PhotoImportResult, requestedCount: Int) {
+    /// Unpicks shots whose requested files were all imported. Shots with a
+    /// rejected or unattempted file stay picked. Mode overrides are kept.
+    func removeImportedPicks(_ importedURLs: Set<URL>, requested: [Shot.ID: [PhotoFile]]) {
+        let previousOrder = showingSelectedPhotos ? visibleShots : []
+        var removedAny = false
+        for (id, files) in requested where !files.isEmpty {
+            if files.allSatisfy({ importedURLs.contains($0.url) }),
+               pickedShots.remove(id) != nil {
+                removedAny = true
+            }
+        }
+        pruneGallerySelection(previousOrder: previousOrder)
+        guard removedAny else { return }
+        // Undo must not bring back picks that were just imported.
+        undoManager?.removeAllActions(withTarget: self)
+    }
+
+    private func finishImport(with result: PhotoImportResult, requested: [Shot.ID: [PhotoFile]]) {
         isImporting = false
         importTask = nil
+        removeImportedPicks(result.importedURLs, requested: requested)
 
-        if result.cancelled {
+        if result.cancelled, result.albumError == nil {
             handleCancelledImport(result)
             return
         }
 
-        if result.hasIssues {
+        if result.albumError != nil {
             importResult = result
-            lastImportSummary = "Imported \(result.importedCount) of \(requestedCount) files to \(result.albumTitle) (\(result.rejectedCount) rejected)."
+            lastImportSummary = "Added \(result.importedCount) of \(result.requestedCount) files to Photos, but not to \(result.albumTitle)."
+        } else if result.hasIssues {
+            importResult = result
+            lastImportSummary = "Imported \(result.importedCount) of \(result.requestedCount) files to \(result.albumTitle) (\(result.rejectedCount) rejected)."
         } else {
             importResult = nil
             lastImportSummary = "Imported \(result.importedCount) files to \(result.albumTitle)."
@@ -703,7 +961,7 @@ final class GalleryModel {
 
     private func handleCancelledImport(_ result: PhotoImportResult?) {
         if let result, result.importedCount > 0 {
-            let total = result.importedCount + result.rejectedCount
+            let total = result.requestedCount
             lastImportSummary = "Import canceled after importing \(result.importedCount) of \(total) files to \(result.albumTitle)."
             showStatusNotice(
                 "Import canceled. Added \(result.importedCount) of \(total) files to “\(result.albumTitle)”.",
@@ -751,9 +1009,8 @@ final class GalleryModel {
 
         if result.cancelled {
             if result.exportedCount > 0 {
-                let total = result.exportedCount + result.failedCount
                 showStatusNotice(
-                    "Export canceled. Copied \(result.exportedCount) of \(total) files to “\(result.destination.lastPathComponent)”.",
+                    "Export canceled. Copied \(result.exportedCount) of \(result.requestedCount) files to “\(result.destination.lastPathComponent)”.",
                     kind: .cancellation
                 )
             } else {
@@ -771,4 +1028,22 @@ final class GalleryModel {
             )
         }
     }
+}
+
+/// Actions that menu commands send to the open full-screen viewer.
+enum ViewerCommand {
+    case zoomIn
+    case zoomOut
+    case resetZoom
+    case previous
+    case next
+    case toggleVariant
+    case close
+}
+
+/// One viewer command. A new id on every request lets the viewer act on
+/// repeated commands.
+struct ViewerRequest: Equatable {
+    let id: Int
+    let command: ViewerCommand
 }

@@ -177,8 +177,10 @@ nonisolated enum ThumbnailService {
         }
     }
 
-    private static func cacheKey(for file: PhotoFile, cacheName: String) -> String {
-        // Cache key includes file size so a reformatted card can't serve stale images.
+    static func cacheKey(for file: PhotoFile, cacheName: String) -> String {
+        // Cache key includes file size and modification date so a reformatted
+        // card can't serve stale images. Size alone is not enough: uncompressed
+        // RAW files from one camera are often all exactly the same size.
         // NOTE: not using hashValue — Swift's hasher is seeded per process,
         // so it would miss the cache on every launch.
         let size: Int64
@@ -188,7 +190,10 @@ nonisolated enum ThumbnailService {
             size = Int64((try? file.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
         }
         let stableName = file.url.path.replacingOccurrences(of: "/", with: "_")
-        return "\(cacheName)-\(stableName)-\(size)"
+        let modified = file.modificationDate
+            ?? (try? file.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let stamp = Int64((modified?.timeIntervalSince1970 ?? 0) * 1000)
+        return "\(cacheName)-\(stableName)-\(size)-\(stamp)"
     }
 
     private static func image(for file: PhotoFile, kind: CacheKind) async -> NSImage? {
@@ -207,9 +212,11 @@ nonisolated enum ThumbnailService {
                 return cached
             }
 
-            let loaded: NSImage? = await Task.detached(priority: Task.currentPriority) {
-                loadImage(file: file, kind: kind, cacheURL: cacheURL)
-            }.value
+            let loaded: NSImage? = await runInBackground(priority: Task.currentPriority) {
+                // Scrolled out of view while queued: don't decode at all.
+                guard !Task.isCancelled else { return nil }
+                return loadImage(file: file, kind: kind, cacheURL: cacheURL)
+            }
 
             if let loaded {
                 cache.setObject(loaded, forKey: key as NSString, cost: memoryCost(for: loaded))
@@ -304,72 +311,136 @@ nonisolated enum ThumbnailService {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// Scans a RAW file for embedded JPEGs (SOI FFD8 … EOI FFD9) and writes
-    /// the largest preview to a temporary file. RAW containers such as CR3,
-    /// NEF, ARW and RAF often carry several JPEGs (a tiny EXIF thumbnail plus
-    /// a full-size preview), so picking the largest gives the best fallback.
+    /// Writes the largest JPEG embedded in a RAW file to a temporary file.
+    /// RAW containers such as CR3, NEF, ARW and RAF often carry several (a tiny
+    /// EXIF thumbnail plus a full-size preview), so the largest is best.
     private static func extractEmbeddedJPEG(from url: URL) -> URL? {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        let bytes = [UInt8](data)
-
-        var bestRange: Range<Int>?
-        var searchFrom = 0
-        while let start = findMarker(bytes, searchFrom, 0xFF, 0xD8) {
-            // A real JPEG starts with SOI followed by another marker (0xFF).
-            guard start + 2 < bytes.count, bytes[start + 2] == 0xFF else {
-                searchFrom = start + 1
-                continue
-            }
-            guard let end = findMarker(bytes, start + 2, 0xFF, 0xD9) else { break }
-            let range = start..<(end + 2)
-            if bestRange == nil || range.count > bestRange!.count {
-                bestRange = range
-            }
-            searchFrom = end + 2
-        }
-
-        guard let bestRange else { return nil }
-        let jpegData = data.subdata(in: bestRange)
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let range = largestEmbeddedJPEG(in: data) else { return nil }
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("raw-preview-\(UUID().uuidString).jpg")
         do {
-            try jpegData.write(to: tempURL)
+            try data.subdata(in: range).write(to: tempURL)
             return tempURL
         } catch {
             return nil
         }
     }
 
-    private static func findMarker(_ bytes: [UInt8], _ from: Int, _ marker1: UInt8, _ marker2: UInt8 = 0) -> Int? {
-        var i = max(from, 0)
-        while i + 1 < bytes.count {
-            if bytes[i] == marker1 && (marker2 == 0 || bytes[i + 1] == marker2) { return i }
-            i += 1
+    /// Byte range of the largest displayable JPEG inside `data`.
+    static func largestEmbeddedJPEG(in data: Data) -> Range<Int>? {
+        data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            var best: Range<Int>?
+            var index = 0
+            while index + 2 < bytes.count {
+                // A JPEG starts with SOI (FFD8) followed by another marker.
+                guard bytes[index] == 0xFF, bytes[index + 1] == 0xD8, bytes[index + 2] == 0xFF,
+                      let jpeg = parseJPEG(bytes, from: index) else {
+                    index += 1
+                    continue
+                }
+                let range = index..<jpeg.end
+                if jpeg.isDisplayable, range.count > (best?.count ?? 0) {
+                    best = range
+                }
+                index = jpeg.end
+            }
+            return best
+        }
+    }
+
+    /// Walks the segments of the JPEG at `start` to find its real end. Skipping
+    /// segments by length matters: a preview's EXIF segment can contain a whole
+    /// thumbnail JPEG, whose end marker is not the end of the preview.
+    private static func parseJPEG(
+        _ bytes: UnsafeRawBufferPointer,
+        from start: Int
+    ) -> (end: Int, isDisplayable: Bool)? {
+        var index = start + 2
+        var isDisplayable = false
+        while index + 1 < bytes.count {
+            guard bytes[index] == 0xFF else { return nil }
+            let marker = bytes[index + 1]
+            switch marker {
+            case 0xFF: // Fill byte before a marker.
+                index += 1
+                continue
+            case 0xD9: // End of image.
+                return (index + 2, isDisplayable)
+            case 0xC0...0xFE where !(0xD0...0xD8).contains(marker):
+                break
+            default:
+                return nil
+            }
+            // Baseline and progressive only. RAW sensor data is often stored
+            // as lossless JPEG (C3), which is large but not a viewable preview.
+            if (0xC0...0xC2).contains(marker) {
+                isDisplayable = true
+            }
+            guard index + 3 < bytes.count else { return nil }
+            let length = Int(bytes[index + 2]) << 8 | Int(bytes[index + 3])
+            guard length >= 2 else { return nil }
+            index += 2 + length
+
+            if marker == 0xDA {
+                // Compressed data follows a scan header. It ends at the next
+                // marker other than an escaped FF (00) or a restart (D0–D7).
+                while index + 1 < bytes.count,
+                      bytes[index] != 0xFF
+                        || bytes[index + 1] == 0x00
+                        || (0xD0...0xD7).contains(bytes[index + 1]) {
+                    index += 1
+                }
+            }
         }
         return nil
     }
 }
 
 /// Coalesces concurrent requests for the same image so a prefetch and the
-/// viewer never decode the same file twice.
-private actor PreviewLoader {
-    private var inFlight: [String: Task<NSImage?, Never>] = [:]
+/// viewer never decode the same file twice. A load is cancelled once every
+/// caller waiting for it has been cancelled.
+actor PreviewLoader {
+    private final class Load {
+        let task: Task<NSImage?, Never>
+        var waiters = 0
+
+        init(task: Task<NSImage?, Never>) {
+            self.task = task
+        }
+    }
+
+    private var inFlight: [String: Load] = [:]
 
     func load(
         key: String,
         priority: TaskPriority,
         operation: @escaping @Sendable () async -> NSImage?
     ) async -> NSImage? {
-        if let existing = inFlight[key] {
-            return await existing.value
-        }
+        let load = inFlight[key] ?? Load(task: Task(priority: priority) { await operation() })
+        inFlight[key] = load
+        load.waiters += 1
 
-        let task = Task<NSImage?, Never>(priority: priority) {
-            await operation()
+        let task = load.task
+        let id = ObjectIdentifier(load)
+        let image = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { await self.abandon(key: key, id: id) }
         }
-        inFlight[key] = task
-        let image = await task.value
-        inFlight[key] = nil
+        if inFlight[key] === load {
+            inFlight[key] = nil
+        }
         return image
+    }
+
+    private func abandon(key: String, id: ObjectIdentifier) {
+        guard let load = inFlight[key], ObjectIdentifier(load) == id else { return }
+        load.waiters -= 1
+        guard load.waiters == 0 else { return }
+        // Forget it right away, so a new request starts a fresh load instead
+        // of joining this cancelled one.
+        inFlight[key] = nil
+        load.task.cancel()
     }
 }

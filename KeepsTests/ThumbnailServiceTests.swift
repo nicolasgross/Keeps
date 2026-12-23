@@ -1,0 +1,89 @@
+import AppKit
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import Keeps
+
+@Suite("Embedded RAW previews")
+struct EmbeddedPreviewTests {
+    private func makeJPEG(width: Int, height: Int, embedThumbnail: Bool) throws -> Data {
+        let context = try #require(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        for index in 0..<40 {
+            context.setFillColor(red: Double(index % 7) / 7, green: Double(index % 5) / 5, blue: 0.5, alpha: 1)
+            context.fill(CGRect(x: index * 37 % width, y: index * 91 % height, width: 60, height: 40))
+        }
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(
+            data, UTType.jpeg.identifier as CFString, 1, nil
+        ))
+        let image = try #require(context.makeImage())
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationEmbedThumbnail: embedThumbnail] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
+    @Test func findsWholePreviewDespiteNestedThumbnail() throws {
+        let small = try makeJPEG(width: 160, height: 120, embedThumbnail: false)
+        let preview = try makeJPEG(width: 1200, height: 800, embedThumbnail: true)
+        // A stray start marker must not derail the search.
+        let raw = Data(repeating: 0x11, count: 500) + small + Data([0xFF, 0xD8, 0xFF, 0x00])
+            + preview + Data(repeating: 0x22, count: 500)
+        let range = try #require(ThumbnailService.largestEmbeddedJPEG(in: raw))
+        #expect(raw.subdata(in: range) == preview)
+    }
+
+    @Test func ignoresLosslessSensorDataAndTruncatedFiles() throws {
+        let preview = try makeJPEG(width: 160, height: 120, embedThumbnail: false)
+        // SOI, lossless frame header (C3), scan with a large payload, EOI.
+        let lossless = Data([0xFF, 0xD8, 0xFF, 0xC3, 0x00, 0x02, 0xFF, 0xDA, 0x00, 0x02])
+            + Data(repeating: 0x33, count: preview.count * 2) + Data([0xFF, 0xD9])
+        let raw = lossless + preview
+        let range = try #require(ThumbnailService.largestEmbeddedJPEG(in: raw))
+        #expect(raw.subdata(in: range) == preview)
+        #expect(ThumbnailService.largestEmbeddedJPEG(in: preview.dropLast(2) + Data()) == nil)
+        #expect(ThumbnailService.largestEmbeddedJPEG(in: Data()) == nil)
+    }
+}
+
+@Suite("Preview loader")
+struct PreviewLoaderTests {
+    /// Waits until cancelled, or gives up and returns an image.
+    private static let slowLoad: @Sendable () async -> NSImage? = {
+        try? await Task.sleep(for: .milliseconds(400))
+        return Task.isCancelled ? nil : NSImage(size: NSSize(width: 1, height: 1))
+    }
+
+    @Test func loadStopsWhenItsOnlyCallerIsCancelled() async {
+        let loader = PreviewLoader()
+        let caller = Task { await loader.load(key: "a", priority: .medium, operation: Self.slowLoad) }
+        try? await Task.sleep(for: .milliseconds(50))
+        caller.cancel()
+        #expect(await caller.value == nil)
+        // A later request must not inherit the cancelled load.
+        #expect(await loader.load(key: "a", priority: .medium, operation: Self.slowLoad) != nil)
+    }
+
+    @Test func loadContinuesWhileAnotherCallerWaits() async {
+        let loader = PreviewLoader()
+        let first = Task { await loader.load(key: "a", priority: .medium, operation: Self.slowLoad) }
+        let second = Task { await loader.load(key: "a", priority: .medium, operation: Self.slowLoad) }
+        try? await Task.sleep(for: .milliseconds(50))
+        first.cancel()
+        #expect(await second.value != nil)
+    }
+
+    @Test func backgroundWorkSeesCancellation() async {
+        let task = Task {
+            await runInBackground(priority: .medium) { () -> Bool in
+                let deadline = Date().addingTimeInterval(5)
+                while !Task.isCancelled, Date() < deadline { usleep(1_000) }
+                return Task.isCancelled
+            }
+        }
+        task.cancel()
+        #expect(await task.value)
+    }
+}

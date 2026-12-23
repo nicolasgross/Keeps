@@ -80,6 +80,23 @@ struct PhotoFileActionsTests {
         #expect(String(decoding: copiedSecond, as: UTF8.self) == "second")
     }
 
+    @Test func suffixesKeepPairsTogetherAndUnrelatedFilesApart() async throws {
+        let root = try TestSupport.makeTemporaryDirectory("ExportPairs")
+        defer { TestSupport.remove(root) }
+        let destination = root.appendingPathComponent("destination")
+        try TestSupport.writeFile(at: destination.appendingPathComponent("Q.JPG"))
+        let files = try ["A/P.JPG", "B/P.RW2", "A/Q.JPG", "A/Q.RW2"].map {
+            PhotoFile(
+                url: try TestSupport.writeFile(at: root.appendingPathComponent($0)),
+                kind: $0.hasSuffix("JPG") ? .jpeg : .raw,
+                fileSize: nil
+            )
+        }
+        let result = await PhotoFileActions.export(files, to: destination)
+        #expect(result.exportedFiles == ["P.JPG", "P 2.RW2", "Q 2.JPG", "Q 2.RW2"])
+        #expect(result.failedCount == 0)
+    }
+
     @Test func recordsFailuresWithoutStoppingOtherFiles() async throws {
         let root = try TestSupport.makeTemporaryDirectory("ExportFailure")
         defer { TestSupport.remove(root) }
@@ -127,6 +144,7 @@ struct PhotoFileActionsTests {
         let result = await task.value
 
         #expect(result.cancelled)
+        #expect(result.requestedCount == 2)
         #expect(result.exportedCount == 0)
         #expect(result.failedCount == 0)
         #expect(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)

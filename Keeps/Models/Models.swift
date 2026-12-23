@@ -46,6 +46,9 @@ nonisolated struct PhotoFile: Identifiable, Hashable {
     let kind: Kind
     /// Size on disk in bytes, when available.
     let fileSize: Int64?
+    /// Last modification date, when available. Tells apart different photos
+    /// that reuse the same path and size, e.g. after reformatting a card.
+    var modificationDate: Date? = nil
 
     var id: URL { url }
 
@@ -121,11 +124,13 @@ struct StatusNotice: Identifiable, Equatable, Sendable {
     enum Kind: Sendable {
         case success
         case cancellation
+        case warning
 
         var systemImage: String {
             switch self {
             case .success: "checkmark.circle.fill"
             case .cancellation: "xmark.circle.fill"
+            case .warning: "exclamationmark.triangle.fill"
             }
         }
     }
@@ -168,11 +173,15 @@ nonisolated enum ThumbnailFormat: String, CaseIterable, Identifiable {
 /// One captured shot: the JPEG and/or RAW file(s) that share a base name.
 /// The gallery shows one cell per shot; the viewer can switch variants.
 nonisolated struct Shot: Identifiable, Hashable {
-    /// Stable identity across locations: the same base name in two
-    /// cards/folders is two different shots.
+    /// Stable identity across locations: the same base name in two cards,
+    /// or in two folders of one card, is two different shots.
     struct ID: Hashable {
         let source: URL
+        /// Path of the folder that directly contains the files.
+        let folder: String
         let baseName: String
+        /// Empty for a normal shot; see `Shot.init`.
+        let variant: String
     }
 
     /// Card or folder this shot was found in.
@@ -180,8 +189,18 @@ nonisolated struct Shot: Identifiable, Hashable {
     let baseName: String
     let jpeg: PhotoFile?
     let raw: PhotoFile?
+    let id: ID
 
-    var id: ID { ID(source: source, baseName: baseName) }
+    /// - Parameter variant: Distinguishes additional shots when one folder
+    ///   has several files of the same kind and base name (e.g. A.DNG and A.RW2).
+    init(source: URL, baseName: String, jpeg: PhotoFile?, raw: PhotoFile?, variant: String = "") {
+        self.source = source
+        self.baseName = baseName
+        self.jpeg = jpeg
+        self.raw = raw
+        let folder = (jpeg ?? raw)?.url.deletingLastPathComponent() ?? source
+        id = ID(source: source, folder: folder.path, baseName: baseName, variant: variant)
+    }
 
     var sourceName: String { source.lastPathComponent }
 
@@ -235,5 +254,19 @@ nonisolated struct Shot: Identifiable, Hashable {
     var availableModes: [ImportMode] {
         if hasBoth { return ImportMode.allCases }
         return jpeg != nil ? [.jpegOnly] : [.rawOnly]
+    }
+}
+
+extension Collection where Element == PhotoFile {
+    /// Number and total size per format, e.g. “2 RAWs (48 MB) · 1 JPEG (8 MB)”.
+    /// Formats without files are left out; nil when there are no files.
+    nonisolated var formatSummary: String? {
+        let parts = [PhotoFile.Kind.raw, .jpeg].compactMap { kind -> String? in
+            let files = filter { $0.kind == kind }
+            guard !files.isEmpty else { return nil }
+            let size = files.compactMap(\.fileSize).reduce(Int64(0), +)
+            return "\(files.count) \(kind.displayName)\(files.count == 1 ? "" : "s") (\(size.formattedFileSize))"
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

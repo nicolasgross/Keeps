@@ -6,7 +6,11 @@ struct StatusToastView: View {
     let notice: StatusNotice
 
     private var iconColor: Color {
-        notice.kind == .success ? .green : .secondary
+        switch notice.kind {
+        case .success: .green
+        case .cancellation: .secondary
+        case .warning: .orange
+        }
     }
 
     var body: some View {

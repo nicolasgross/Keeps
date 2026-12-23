@@ -157,4 +157,14 @@ struct ModelsTests {
         #expect(StatusNotice.Kind.success.systemImage == "checkmark.circle.fill")
         #expect(StatusNotice.Kind.cancellation.systemImage == "xmark.circle.fill")
     }
+
+    @Test func formatSummaryCountsAndSizesEachFormat() {
+        let first = TestSupport.makeShot(baseName: "A", jpegSize: 1_000, rawSize: 2_000)
+        let second = TestSupport.makeShot(baseName: "B", rawSize: 5_000, hasJPEG: false)
+        let files = first.files + second.files
+
+        #expect(files.formatSummary == "2 RAWs (\(Int64(7_000).formattedFileSize)) · 1 JPEG (\(Int64(1_000).formattedFileSize))")
+        #expect(second.files.formatSummary == "1 RAW (\(Int64(5_000).formattedFileSize))")
+        #expect([PhotoFile]().formatSummary == nil)
+    }
 }
