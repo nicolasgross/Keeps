@@ -26,10 +26,17 @@
         },
       ],
     }, {
+      "kind": "folder",
+      "path": "KeepsTests",
+      "target-membership": [
+        "KeepsTests",
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/Keeps.app", "id": "000000000000000000000120", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/KeepsTests.xctest", "id": "000000000000000000000121", "type": "wrapper.cfbundle", "index": false },
       ],
     },
   ],
@@ -85,6 +92,33 @@
         "SWIFT_EMIT_LOC_STRINGS": "YES",
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
+      },
+    }, {
+      "name": "KeepsTests",
+      "id": "000000000000000100000001",
+      "product": "Products/KeepsTests.xctest",
+      "product-type": "bundle.unit-test",
+      "dependencies": [
+        {
+          "target": "Keeps",
+        },
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "BUNDLE_LOADER": "$(TEST_HOST)",
+        "CODE_SIGN_STYLE": "Automatic",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.nicolasgross.KeepsTests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
+        "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "5.0",
+        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/Keeps.app/Contents/MacOS/Keeps",
       },
     },
   ],

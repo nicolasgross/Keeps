@@ -1,0 +1,81 @@
+import Foundation
+import Testing
+@testable import Keeps
+
+@Suite("Card scanner")
+struct CardScannerTests {
+    @Test func scansSupportedPhotosRecursivelyAndSkipsOthers() throws {
+        let root = try TestSupport.makeTemporaryDirectory("CardScannerScan")
+        defer { TestSupport.remove(root) }
+
+        let jpeg1 = try TestSupport.writeFile(
+            at: root.appendingPathComponent("IMG_0001.jpg"),
+            contents: "12345"
+        )
+        _ = try TestSupport.writeFile(at: root.appendingPathComponent("DCIM/100/IMG_0002.JPG"), contents: "123")
+        _ = try TestSupport.writeFile(at: root.appendingPathComponent("DCIM/100/IMG_0002.CR3"), contents: "1234567")
+        _ = try TestSupport.writeFile(at: root.appendingPathComponent("DCIM/100/notes.txt"), contents: "ignore")
+        _ = try TestSupport.writeFile(at: root.appendingPathComponent(".hidden.jpg"), contents: "ignore")
+        _ = try TestSupport.writeFile(at: root.appendingPathComponent(".hidden/IMG_0000.jpg"), contents: "ignore")
+        _ = try TestSupport.writeFile(at: root.appendingPathComponent("other/IMG_0003.ARW"), contents: "1234")
+        _ = try TestSupport.writeFile(at: root.appendingPathComponent("other/IMG_0004.png"), contents: "ignore")
+
+        let files = try CardScanner.scanPhotos(on: root)
+
+        #expect(files.map(\.baseName).sorted() == ["IMG_0001", "IMG_0002", "IMG_0002", "IMG_0003"])
+        // Files are sorted by base name so paired files sit next to each other.
+        #expect(files.map(\.baseName) == files.map(\.baseName).sorted())
+
+        let fileNames = files.map(\.url.lastPathComponent)
+        #expect(!fileNames.contains("notes.txt"))
+        #expect(!fileNames.contains(".hidden.jpg"))
+        #expect(!fileNames.contains("IMG_0000.jpg"))
+        #expect(!fileNames.contains("IMG_0004.png"))
+
+        let scannedJpeg = files.first { TestSupport.pathsMatch($0.url, jpeg1) }
+        #expect(scannedJpeg?.kind == .jpeg)
+        #expect(scannedJpeg?.fileSize == 5)
+
+        let kindsByBaseName = Dictionary(grouping: files, by: \.baseName).mapValues { Set($0.map(\.kind)) }
+        #expect(kindsByBaseName["IMG_0001"] == [.jpeg])
+        #expect(kindsByBaseName["IMG_0002"] == [.jpeg, .raw])
+        #expect(kindsByBaseName["IMG_0003"] == [.raw])
+    }
+
+    @Test func scanThrowsForMissingSource() {
+        let missing = URL(fileURLWithPath: "/private/tmp/KeepsMissing-\(UUID().uuidString)")
+        #expect(throws: CardScannerError.self) {
+            _ = try CardScanner.scanPhotos(on: missing)
+        }
+    }
+
+    @Test func scanThrowsForNonDirectorySource() throws {
+        let root = try TestSupport.makeTemporaryDirectory("CardScannerFile")
+        defer { TestSupport.remove(root) }
+        let file = try TestSupport.writeFile(at: root.appendingPathComponent("photo.jpg"))
+
+        #expect(throws: CardScannerError.self) {
+            _ = try CardScanner.scanPhotos(on: file)
+        }
+    }
+
+    @Test func errorDescriptions() {
+        let source = URL(fileURLWithPath: "/Volumes/CARD")
+        #expect(CardScannerError.missingSource(source).errorDescription?.contains("no longer exists") == true)
+        #expect(CardScannerError.notDirectory(source).errorDescription?.contains("is not a folder or volume") == true)
+        let unreadable = CardScannerError.unreadableSource(source, detail: "Permission denied.")
+        #expect(unreadable.errorDescription == "Could not read “CARD”: Permission denied.")
+    }
+
+    @Test func detectsCameraVolumeByDCIMFolder() throws {
+        let root = try TestSupport.makeTemporaryDirectory("CardScannerDCIM")
+        defer { TestSupport.remove(root) }
+        #expect(!CardScanner.isCameraVolume(root))
+
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("DCIM"),
+            withIntermediateDirectories: true
+        )
+        #expect(CardScanner.isCameraVolume(root))
+    }
+}

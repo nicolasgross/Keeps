@@ -16,19 +16,22 @@ final class GalleryModel {
         static let thumbnailFormat = "thumbnailFormat"
     }
 
+    /// User defaults backing persisted settings; injectable for tests.
+    private let defaults: UserDefaults
+
     // MARK: Settings
 
     /// Default import mode for new shots. Persisted across launches.
     var defaultImportMode: ImportMode = .both {
         didSet {
-            UserDefaults.standard.set(defaultImportMode.rawValue, forKey: DefaultsKey.defaultImportMode)
+            defaults.set(defaultImportMode.rawValue, forKey: DefaultsKey.defaultImportMode)
         }
     }
 
     /// Destination album in Photos. Persisted across launches.
     var albumTitle: String = PhotoImporter.defaultAlbumTitle {
         didSet {
-            UserDefaults.standard.set(albumTitle, forKey: DefaultsKey.albumTitle)
+            defaults.set(albumTitle, forKey: DefaultsKey.albumTitle)
         }
     }
 
@@ -42,14 +45,14 @@ final class GalleryModel {
     /// Gallery ordering, persisted across launches.
     var sortOrder: SortOrder = .name {
         didSet {
-            UserDefaults.standard.set(sortOrder.rawValue, forKey: DefaultsKey.sortOrder)
+            defaults.set(sortOrder.rawValue, forKey: DefaultsKey.sortOrder)
         }
     }
 
     /// Sort direction, persisted across launches.
     var sortAscending: Bool = true {
         didSet {
-            UserDefaults.standard.set(sortAscending, forKey: DefaultsKey.sortAscending)
+            defaults.set(sortAscending, forKey: DefaultsKey.sortAscending)
         }
     }
 
@@ -60,7 +63,7 @@ final class GalleryModel {
     /// Persisted across launches.
     var thumbnailSize: Double = 225 {
         didSet {
-            UserDefaults.standard.set(thumbnailSize, forKey: DefaultsKey.thumbnailSize)
+            defaults.set(thumbnailSize, forKey: DefaultsKey.thumbnailSize)
         }
     }
 
@@ -68,7 +71,7 @@ final class GalleryModel {
     /// Persisted across launches; JPEG is the default.
     var thumbnailFormat: ThumbnailFormat = .jpeg {
         didSet {
-            UserDefaults.standard.set(thumbnailFormat.rawValue, forKey: DefaultsKey.thumbnailFormat)
+            defaults.set(thumbnailFormat.rawValue, forKey: DefaultsKey.thumbnailFormat)
         }
     }
 
@@ -93,7 +96,7 @@ final class GalleryModel {
     /// Folders the user picked as alternative photo sources.
     var folderSources: [URL] = [] {
         didSet {
-            UserDefaults.standard.set(
+            defaults.set(
                 folderSources.map(\.path),
                 forKey: DefaultsKey.folderSources
             )
@@ -149,25 +152,26 @@ final class GalleryModel {
     /// True while an import or export is running.
     var isTransferring: Bool { isImporting || isExporting }
 
-    init() {
-        if let stored = UserDefaults.standard.string(forKey: DefaultsKey.defaultImportMode),
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let stored = defaults.string(forKey: DefaultsKey.defaultImportMode),
            let mode = ImportMode(rawValue: stored) {
             defaultImportMode = mode
         }
-        if let storedAlbum = UserDefaults.standard.string(forKey: DefaultsKey.albumTitle) {
+        if let storedAlbum = defaults.string(forKey: DefaultsKey.albumTitle) {
             albumTitle = storedAlbum
         }
-        let paths = UserDefaults.standard.stringArray(forKey: DefaultsKey.folderSources) ?? []
+        let paths = defaults.stringArray(forKey: DefaultsKey.folderSources) ?? []
         folderSources = paths.map { URL(fileURLWithPath: $0) }
-        if let stored = UserDefaults.standard.string(forKey: DefaultsKey.sortOrder),
+        if let stored = defaults.string(forKey: DefaultsKey.sortOrder),
            let order = SortOrder(rawValue: stored) {
             sortOrder = order
         }
-        sortAscending = UserDefaults.standard.object(forKey: DefaultsKey.sortAscending) as? Bool ?? true
-        let storedSize = UserDefaults.standard.object(forKey: DefaultsKey.thumbnailSize) as? Double ?? 225
+        sortAscending = defaults.object(forKey: DefaultsKey.sortAscending) as? Bool ?? true
+        let storedSize = defaults.object(forKey: DefaultsKey.thumbnailSize) as? Double ?? 225
         thumbnailSize = min(max(storedSize, Self.thumbnailSizeRange.lowerBound),
                             Self.thumbnailSizeRange.upperBound)
-        if let storedFormat = UserDefaults.standard.string(forKey: DefaultsKey.thumbnailFormat),
+        if let storedFormat = defaults.string(forKey: DefaultsKey.thumbnailFormat),
            let format = ThumbnailFormat(rawValue: storedFormat) {
             thumbnailFormat = format
         }
