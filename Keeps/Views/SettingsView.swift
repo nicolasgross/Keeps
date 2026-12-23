@@ -4,15 +4,13 @@ import SwiftUI
 /// (app menu → Settings… / ⌘,).
 struct SettingsView: View {
     @Bindable var model: GalleryModel
-    @Environment(\.dismiss) private var dismiss
     @State private var cacheSize: Int64?
     @State private var isClearingCache = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Grouped form: one row per setting with header/footer
-            // explanations, instead of free-floating text blocks.
-            Form {
+        // Grouped form: one row per setting with header/footer
+        // explanations, instead of free-floating text blocks.
+        Form {
             Section {
                 Picker("Default import mode", selection: $model.defaultImportMode) {
                     ForEach(ImportMode.allCases) { mode in
@@ -39,6 +37,18 @@ struct SettingsView: View {
             }
 
             Section {
+                Picker("Thumbnail source", selection: $model.thumbnailFormat) {
+                    ForEach(ThumbnailFormat.allCases) { format in
+                        Text(format.displayName).tag(format)
+                    }
+                }
+            } header: {
+                Text("Thumbnails")
+            } footer: {
+                Text("Which file to show in thumbnails when a photo has both JPEG and RAW. JPEG-only and RAW-only photos always use the available file.")
+            }
+
+            Section {
                 LabeledContent("Thumbnail cache") {
                     Text(cacheSize.map { $0.formattedFileSize } ?? "Calculating…")
                         .monospacedDigit()
@@ -61,22 +71,9 @@ struct SettingsView: View {
             } footer: {
                 Text("Cached thumbnails and previews are always regenerated when needed. Old or oversized cache files are removed automatically.")
             }
-            }
-            .formStyle(.grouped)
-            .padding(.horizontal, 8)
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button("Done") {
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
         }
+        .formStyle(.grouped)
+        .padding(.horizontal, 8)
         .frame(width: 500)
         .task {
             cacheSize = await ThumbnailService.diskCacheSize()

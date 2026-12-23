@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 
 /// EXIF and image properties read from a photo file.
-struct PhotoMetadata: Sendable {
+nonisolated struct PhotoMetadata: Sendable {
     var pixelWidth: Int?
     var pixelHeight: Int?
     var cameraMake: String?

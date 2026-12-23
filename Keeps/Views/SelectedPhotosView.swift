@@ -12,16 +12,17 @@ struct SelectedPhotosView: View {
     @State private var exportCompleted = 0
     @State private var exportTotal = 0
     @State private var exportResult: PhotoExportResult?
+    @State private var exportTask: Task<Void, Never>?
 
     private var selectedShots: [Shot] { model.pickedShotList }
     private var selectedSources: [URL] {
         Array(Set(selectedShots.map(\.source)))
     }
 
-    /// Card width follows the toolbar thumbnail-size setting, with a floor
-    /// that keeps the per-photo metadata and import menu readable.
+    /// Card width matches the gallery thumbnail width for the same slider
+    /// setting, so thumbnails scale identically in both views.
     private var cardWidth: CGFloat {
-        max(CGFloat(model.thumbnailSize), 160)
+        CGFloat(model.thumbnailSize)
     }
 
     var body: some View {
@@ -106,6 +107,7 @@ struct SelectedPhotosView: View {
                             shot: shot,
                             date: model.shotDates[shot.id],
                             isFolderSource: model.folderSources.contains(shot.source),
+                            width: cardWidth,
                             onOpen: { openViewer(at: index) },
                             onRemove: { model.togglePick(shot) }
                         )
@@ -115,23 +117,12 @@ struct SelectedPhotosView: View {
             }
             .overlay {
                 if model.isImporting {
-                    importOverlay
+                    ImportProgressOverlay(model: model)
                 } else if isExporting {
                     exportOverlay
                 }
             }
         }
-    }
-
-    private var importOverlay: some View {
-        VStack(spacing: 12) {
-            ProgressView(value: Double(model.importCompleted), total: Double(max(model.importTotal, 1)))
-                .frame(width: 240)
-            Text("Importing \(model.importCompleted) of \(model.importTotal)…")
-                .font(.callout)
-        }
-        .padding(24)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var exportOverlay: some View {
@@ -140,9 +131,14 @@ struct SelectedPhotosView: View {
                 .frame(width: 240)
             Text("Exporting \(exportCompleted) of \(exportTotal)…")
                 .font(.callout)
+            Button("Cancel") {
+                cancelExport()
+            }
+            .help("Stop exporting before the next file")
         }
         .padding(24)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
     }
 
     // MARK: Footer
@@ -222,12 +218,13 @@ struct SelectedPhotosView: View {
     }
 
     private func startExport(_ files: [PhotoFile], to directory: URL) {
+        exportTask?.cancel()
         isExporting = true
         exportCompleted = 0
         exportTotal = files.count
         exportResult = nil
 
-        Task {
+        exportTask = Task {
             let result = await PhotoFileActions.export(files, to: directory) { completed, total in
                 Task { @MainActor in
                     exportCompleted = completed
@@ -235,17 +232,40 @@ struct SelectedPhotosView: View {
                 }
             }
             isExporting = false
-            exportResult = result
+            exportTask = nil
+
+            if result.cancelled {
+                if result.exportedCount > 0 {
+                    let total = result.exportedCount + result.failedCount
+                    model.showStatusNotice(
+                        "Export canceled. Copied \(result.exportedCount) of \(total) files to “\(result.destination.lastPathComponent)”.",
+                        systemImage: "xmark.circle.fill"
+                    )
+                } else {
+                    model.showStatusNotice("Export canceled.", systemImage: "xmark.circle.fill")
+                }
+                return
+            }
+
+            if result.failedCount > 0 {
+                exportResult = result
+            } else {
+                let fileWord = result.exportedCount == 1 ? "file" : "files"
+                model.showStatusNotice(
+                    "Exported \(result.exportedCount) \(fileWord) to “\(result.destination.lastPathComponent)”."
+                )
+            }
         }
+    }
+
+    private func cancelExport() {
+        exportTask?.cancel()
     }
 
     private var exportAlertTitle: String {
         guard let exportResult else { return "" }
-        if exportResult.exportedCount == 0 {
-            return "No Files Exported"
-        }
-        return exportResult.failedCount == 0
-            ? "Export Complete"
+        return exportResult.exportedCount == 0
+            ? "No Files Exported"
             : "Export Completed with Issues"
     }
 
@@ -276,6 +296,8 @@ private struct SelectedPhotoCell: View {
     let shot: Shot
     let date: Date?
     let isFolderSource: Bool
+    /// Card width in points, matching the gallery thumbnail width.
+    let width: CGFloat
     let onOpen: () -> Void
     let onRemove: () -> Void
 
@@ -286,31 +308,40 @@ private struct SelectedPhotoCell: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            ZStack(alignment: .topLeading) {
-                Color.clear
-                    .aspectRatio(3.0 / 2.0, contentMode: .fit)
-                    .overlay {
-                        if let file = shot.thumbnailFile {
-                            ThumbnailView(file: file)
-                        } else {
-                            Rectangle()
-                                .fill(.quaternary)
+            ZStack(alignment: .topTrailing) {
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .aspectRatio(3.0 / 2.0, contentMode: .fit)
+                        .overlay {
+                            if let file = shot.thumbnailFile(preferring: model.thumbnailFormat) {
+                                ThumbnailView(file: file)
+                            } else {
+                                Rectangle()
+                                    .fill(.quaternary)
+                            }
                         }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
 
-                Text(kindLabel)
-                    .font(.caption2.weight(.bold))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(.black.opacity(0.6), in: Capsule())
-                    .foregroundStyle(.white)
-                    .padding(6)
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
-            .help("Open in full-screen viewer")
-            .overlay(alignment: .topTrailing) {
+                    Text(kindLabel)
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(.black.opacity(0.6), in: Capsule())
+                        .foregroundStyle(.white)
+                        .padding(6)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    onOpen()
+                }
+                .help("Double-click to open in full-screen viewer")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(shot.baseName), double-click to open in full-screen viewer")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction {
+                    onOpen()
+                }
+
                 Button(action: onRemove) {
                     Image(systemName: "heart.fill")
                         .foregroundStyle(.red)
@@ -319,6 +350,7 @@ private struct SelectedPhotoCell: View {
                 }
                 .buttonStyle(.plain)
                 .help("Remove from selection")
+                .accessibilityLabel("Remove \(shot.baseName) from selection")
                 .padding(6)
             }
 
@@ -341,7 +373,7 @@ private struct SelectedPhotoCell: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
 
-            if let path = shot.thumbnailFile?.url.path {
+            if let path = shot.thumbnailFile(preferring: model.thumbnailFormat)?.url.path {
                 Text(path)
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -378,7 +410,12 @@ private struct SelectedPhotoCell: View {
             ImportModeMenu(model: model, shot: shot, compact: true)
                 .padding(.top, 2)
         }
+        .frame(width: width)
         .contextMenu {
+            Button("Open in Full-Screen Viewer") {
+                onOpen()
+            }
+            Divider()
             Button("Show in Finder") {
                 PhotoFileActions.showInFinder(shot.files)
             }

@@ -227,7 +227,7 @@ struct FullScreenViewer: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(showInfoSidebar ? "Hide photo info (X)" : "Show photo info and RAW format (X)")
+        .help(showInfoSidebar ? "Hide photo info (X)" : "Show photo info (X)")
         .accessibilityLabel(showInfoSidebar ? "Hide photo info" : "Show photo info")
         .accessibilityAddTraits(showInfoSidebar ? .isSelected : [])
     }
@@ -631,7 +631,7 @@ private extension Shot {
     }
 }
 
-/// Trailing viewer sidebar showing file details, exact RAW format and EXIF.
+/// Trailing viewer sidebar showing file details, EXIF and location.
 private struct PhotoInfoSidebar: View {
     let shot: Shot
     let file: PhotoFile?

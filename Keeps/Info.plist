@@ -20,11 +20,15 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.photography</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Nicolas Gross</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Keeps needs permission to add your selected photos to the Photos library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Keeps uses your Photos library to add the photos you selected for import.</string>
+	<string>Keeps uses your Photos library to find or create your destination album and add the photos you selected for import.</string>
 </dict>
 </plist>

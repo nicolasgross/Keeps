@@ -10,9 +10,7 @@ struct ContentView: View {
     }
 
     @Bindable var model: GalleryModel
-    @State private var showSettings = false
     @State private var showThumbnailSize = false
-    @State private var showingSelectedPhotos = false
 
     var body: some View {
         NavigationSplitView {
@@ -20,8 +18,20 @@ struct ContentView: View {
         } detail: {
             detail
         }
+        .frame(minWidth: 750, minHeight: 300)
+        .overlay(alignment: .top) {
+            if let notice = model.statusNotice {
+                StatusToastView(notice: notice)
+                    .padding(.top, 12)
+                    .padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: model.statusNotice)
         .toolbar {
-            // Right-side order: refresh, sort, thumbnail size, settings.
+            // Right-side order: refresh, sort, thumbnail size. Settings lives
+            // in the standard app menu Settings… window (⌘,).
             ToolbarItem(placement: .primaryAction) {
                 refreshButton
             }
@@ -31,16 +41,9 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 thumbnailSizeButton
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showSettings = true
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-            }
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(model: model)
+        .sheet(isPresented: $model.showsHelp) {
+            KeepsHelpView()
         }
         .alert(importAlertTitle, isPresented: Binding(
             get: { model.importError != nil || model.importResult != nil },
@@ -60,6 +63,11 @@ struct ContentView: View {
         }
         .onDisappear {
             model.stopMonitoring()
+        }
+        .onChange(of: model.statusNotice) { _, notice in
+            if let notice {
+                AccessibilityNotification.Announcement(notice.message).post()
+            }
         }
     }
 
@@ -159,7 +167,7 @@ struct ContentView: View {
     private var sidebarSelection: Binding<SidebarSelection?> {
         Binding(
             get: {
-                if showingSelectedPhotos {
+                if model.showingSelectedPhotos {
                     return .selectedPhotos
                 }
                 return model.selectedVolume.map(SidebarSelection.source)
@@ -167,43 +175,28 @@ struct ContentView: View {
             set: { newValue in
                 switch newValue {
                 case .selectedPhotos:
-                    showingSelectedPhotos = true
+                    model.showingSelectedPhotos = true
                 case .source(let url):
-                    selectSource(url)
+                    model.showingSelectedPhotos = false
+                    model.selectVolume(url)
                 case nil:
-                    selectSource(nil)
+                    model.showingSelectedPhotos = false
+                    model.selectVolume(nil)
                 }
             }
         )
     }
 
-    private func selectSource(_ url: URL?) {
-        showingSelectedPhotos = false
-        model.selectVolume(url)
-    }
-
-    /// Lets the user pick a folder as an alternative photo source.
+    /// Lets the user pick one or more folders as alternative photo sources.
     private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add"
-        if panel.runModal() == .OK {
-            for url in panel.urls {
-                model.addFolderSource(url)
-            }
-            if let first = panel.urls.first {
-                selectSource(first)
-            }
-        }
+        model.addFolderSources(PhotoFileActions.choosePhotoFolders())
     }
 
     // MARK: Detail
 
     @ViewBuilder
     private var detail: some View {
-        if showingSelectedPhotos {
+        if model.showingSelectedPhotos {
             SelectedPhotosView(model: model)
         } else if model.selectedVolume == nil {
             ContentUnavailableView(
@@ -241,11 +234,8 @@ struct ContentView: View {
             return "Import Failed"
         }
         if let result = model.importResult {
-            if result.importedCount == 0 {
-                return "No Photos Imported"
-            }
-            return result.rejectedCount == 0
-                ? "Import Successful"
+            return result.importedCount == 0
+                ? "No Photos Imported"
                 : "Import Completed with Issues"
         }
         return ""
@@ -256,10 +246,6 @@ struct ContentView: View {
             return error
         }
         guard let result = model.importResult else { return "" }
-        if result.rejectedCount == 0 {
-            let fileWord = result.importedCount == 1 ? "file" : "files"
-            return "Successfully imported \(result.importedCount) \(fileWord) to “\(result.albumTitle)” in Photos."
-        }
         let total = result.importedCount + result.rejectedCount
         var lines: [String] = []
         if result.importedCount > 0 {
@@ -295,7 +281,6 @@ struct ContentView: View {
             }
         }
         .help("Refresh the selected card or folder (⌘R)")
-        .keyboardShortcut("r", modifiers: .command)
         .disabled(
             model.selectedVolume == nil || model.isScanning || model.isRefreshing
         )

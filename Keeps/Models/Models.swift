@@ -1,7 +1,7 @@
 import Foundation
 
 /// What to import for a shot (a RAW+JPEG pair, or a single file).
-enum ImportMode: String, CaseIterable, Identifiable, Codable {
+nonisolated enum ImportMode: String, CaseIterable, Identifiable, Codable {
     // Declaration order is the display order: JPEG, RAW, RAW+JPEG.
     case jpegOnly
     case rawOnly
@@ -29,7 +29,7 @@ enum ImportMode: String, CaseIterable, Identifiable, Codable {
 }
 
 /// A single image file found on the SD card.
-struct PhotoFile: Identifiable, Hashable {
+nonisolated struct PhotoFile: Identifiable, Hashable {
     enum Kind: String {
         case raw, jpeg
 
@@ -110,13 +110,20 @@ struct PhotoFile: Identifiable, Hashable {
 
 extension Int64 {
     /// Human-readable byte count for file sizes, e.g. “24.3 MB”.
-    var formattedFileSize: String {
+    nonisolated var formattedFileSize: String {
         formatted(.byteCount(style: .file))
     }
 }
 
+/// Brief, non-modal feedback shown as a toast instead of an alert.
+struct StatusNotice: Identifiable, Equatable, Sendable {
+    let id = UUID()
+    let message: String
+    let systemImage: String
+}
+
 /// Gallery ordering.
-enum SortOrder: String, CaseIterable, Identifiable {
+nonisolated enum SortOrder: String, CaseIterable, Identifiable {
     case name
     case date
 
@@ -130,9 +137,24 @@ enum SortOrder: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which file to use for thumbnails when a shot has both JPEG and RAW.
+nonisolated enum ThumbnailFormat: String, CaseIterable, Identifiable {
+    case jpeg
+    case raw
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .jpeg: "JPEG"
+        case .raw: "RAW"
+        }
+    }
+}
+
 /// One captured shot: the JPEG and/or RAW file(s) that share a base name.
 /// The gallery shows one cell per shot; the viewer can switch variants.
-struct Shot: Identifiable, Hashable {
+nonisolated struct Shot: Identifiable, Hashable {
     /// Stable identity across locations: the same base name in two
     /// cards/folders is two different shots.
     struct ID: Hashable {
@@ -152,8 +174,17 @@ struct Shot: Identifiable, Hashable {
 
     var hasBoth: Bool { jpeg != nil && raw != nil }
 
-    /// File used for the thumbnail: JPEG when available, otherwise RAW.
+    /// Default file used for the thumbnail: JPEG when available, otherwise RAW.
     var thumbnailFile: PhotoFile? { jpeg ?? raw }
+
+    /// File used for the thumbnail under the chosen format preference,
+    /// falling back to the other format when only one is present.
+    func thumbnailFile(preferring format: ThumbnailFormat) -> PhotoFile? {
+        switch format {
+        case .jpeg: jpeg ?? raw
+        case .raw: raw ?? jpeg
+        }
+    }
 
     func file(kind: PhotoFile.Kind) -> PhotoFile? {
         kind == .jpeg ? jpeg : raw

@@ -20,7 +20,7 @@ nonisolated enum CardScannerError: LocalizedError {
 
 /// Finds removable volumes (SD cards) and scans them for photos.
 /// The card is only ever read from — nothing is written back to it.
-enum CardScanner {
+nonisolated enum CardScanner {
     static let photoExtensions: Set<String> = PhotoFile.photoExtensions
 
     /// A volume that looks like a camera card (contains a DCIM folder).

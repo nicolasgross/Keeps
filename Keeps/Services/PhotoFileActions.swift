@@ -18,6 +18,7 @@ struct PhotoExportResult: Sendable {
     let destination: URL
     let exportedFiles: [String]
     let failedFiles: [PhotoExportFailure]
+    var cancelled = false
 
     var exportedCount: Int { exportedFiles.count }
     var failedCount: Int { failedFiles.count }
@@ -40,8 +41,20 @@ enum PhotoFileActions {
         NSPasteboard.general.setString(paths, forType: .string)
     }
 
+    /// Presents the standard open panel for choosing one or more photo folders.
+    @MainActor
+    static func choosePhotoFolders() -> [URL] {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        return panel.runModal() == .OK ? panel.urls : []
+    }
+
     /// Copies the given files into `directory`, preserving names and adding
     /// a numeric suffix when needed so two sources never overwrite each other.
+    /// Cancelling the calling task stops before copying the next file.
     static func export(
         _ files: [PhotoFile],
         to directory: URL,
@@ -50,9 +63,19 @@ enum PhotoFileActions {
         let items = files.map {
             PhotoExportItem(source: $0.url, fileName: $0.url.lastPathComponent)
         }
-        return await Task.detached(priority: .userInitiated) {
-            PhotoExportWorker.exportItems(items, to: directory, progress: progress)
-        }.value
+        let cancellation = CancellationFlag()
+        return await withTaskCancellationHandler {
+            await Task.detached(priority: .userInitiated) {
+                PhotoExportWorker.exportItems(
+                    items,
+                    to: directory,
+                    progress: progress,
+                    isCancelled: { cancellation.isCancelled }
+                )
+            }.value
+        } onCancel: {
+            cancellation.cancel()
+        }
     }
 }
 
@@ -61,7 +84,8 @@ nonisolated private enum PhotoExportWorker {
     static func exportItems(
         _ items: [PhotoExportItem],
         to directory: URL,
-        progress: (@Sendable (Int, Int) -> Void)?
+        progress: (@Sendable (Int, Int) -> Void)?,
+        isCancelled: @Sendable () -> Bool
     ) -> PhotoExportResult {
         let fileManager = FileManager.default
         let total = items.count
@@ -69,8 +93,13 @@ nonisolated private enum PhotoExportWorker {
         var exportedFiles: [String] = []
         var failedFiles: [PhotoExportFailure] = []
         var reservedNames: Set<String> = []
+        var wasCancelled = false
 
         for item in items {
+            if isCancelled() {
+                wasCancelled = true
+                break
+            }
             let destination = uniqueDestinationURL(
                 in: directory,
                 fileName: item.fileName,
@@ -93,7 +122,8 @@ nonisolated private enum PhotoExportWorker {
         return PhotoExportResult(
             destination: directory,
             exportedFiles: exportedFiles,
-            failedFiles: failedFiles
+            failedFiles: failedFiles,
+            cancelled: wasCancelled || isCancelled()
         )
     }
 
