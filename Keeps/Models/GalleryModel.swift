@@ -14,6 +14,20 @@ final class GalleryModel {
         }
     }
 
+    /// Destination album in Photos. Persisted across launches.
+    var albumTitle: String = PhotoImporter.defaultAlbumTitle {
+        didSet {
+            UserDefaults.standard.set(albumTitle, forKey: "albumTitle")
+        }
+    }
+
+    /// Album name actually used for imports, falling back to “Keeps” when
+    /// the field is empty or only whitespace.
+    var effectiveAlbumTitle: String {
+        let trimmed = albumTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? PhotoImporter.defaultAlbumTitle : trimmed
+    }
+
     /// Gallery ordering, persisted across launches.
     var sortOrder: SortOrder = .name {
         didSet {
@@ -50,6 +64,8 @@ final class GalleryModel {
     var shotDates: [Shot.ID: Date] = [:]
     var isScanning = false
     var isRefreshing = false
+    /// Human-readable reason the selected card or folder could not be read.
+    var scanError: String?
     private var scanTask: Task<Void, Never>?
 
     /// Every shot scanned this session, across all cards and folders,
@@ -70,12 +86,16 @@ final class GalleryModel {
     var importCompleted = 0
     var importTotal = 0
     var importError: String?
+    var importResult: PhotoImportResult?
     var lastImportSummary: String?
 
     init() {
         if let stored = UserDefaults.standard.string(forKey: "defaultImportMode"),
            let mode = ImportMode(rawValue: stored) {
             defaultImportMode = mode
+        }
+        if let storedAlbum = UserDefaults.standard.string(forKey: "albumTitle") {
+            albumTitle = storedAlbum
         }
         let paths = UserDefaults.standard.stringArray(forKey: "folderSources") ?? []
         folderSources = paths.map { URL(fileURLWithPath: $0) }
@@ -121,6 +141,13 @@ final class GalleryModel {
         UserDefaults.standard.set(folderSources.map { $0.path }, forKey: "folderSources")
     }
 
+    /// Whether a persisted folder source no longer exists or is not a folder.
+    func isFolderMissing(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        return !exists || !isDirectory.boolValue
+    }
+
     func removeFolderSource(_ url: URL) {
         folderSources.removeAll { $0 == url }
         UserDefaults.standard.set(folderSources.map { $0.path }, forKey: "folderSources")
@@ -144,6 +171,7 @@ final class GalleryModel {
     // MARK: Volumes
 
     func startMonitoring() {
+        ThumbnailService.maintainCacheIfNeeded()
         refreshVolumes()
         volumeMonitor.onVolumesChanged = { [weak self] in
             self?.refreshVolumes()
@@ -185,6 +213,7 @@ final class GalleryModel {
     func selectVolume(_ volume: URL?) {
         selectedVolume = volume
         shots = []
+        scanError = nil
         // Picks, mode overrides and cached dates are intentionally kept:
         // the user can curate across several cards and folders before importing.
         scanTask?.cancel()
@@ -214,22 +243,39 @@ final class GalleryModel {
         }
     }
 
+    private enum ScanOutcome: Sendable {
+        case success([PhotoFile])
+        case failure(String)
+    }
+
     private func scan(_ volume: URL) async {
-        let scanned = await Task.detached(priority: .userInitiated) {
-            CardScanner.scanPhotos(on: volume)
+        let outcome = await Task.detached(priority: .userInitiated) { () -> ScanOutcome in
+            do {
+                return .success(try CardScanner.scanPhotos(on: volume))
+            } catch {
+                return .failure(error.localizedDescription)
+            }
         }.value
         guard !Task.isCancelled, selectedVolume == volume else { return }
 
-        let grouped = Self.groupShots(scanned, source: volume)
-        shots = grouped
-        for shot in grouped {
-            knownShots[shot.id] = shot
-        }
-        reconcileSource(volume, with: grouped)
         isScanning = false
         isRefreshing = false
         scanTask = nil
-        loadDates(for: grouped)
+
+        switch outcome {
+        case .success(let scanned):
+            scanError = nil
+            let grouped = Self.groupShots(scanned, source: volume)
+            shots = grouped
+            for shot in grouped {
+                knownShots[shot.id] = shot
+            }
+            reconcileSource(volume, with: grouped)
+            loadDates(for: grouped)
+        case .failure(let message):
+            scanError = message
+            shots = []
+        }
     }
 
     /// Drops picks, overrides and cached metadata for shots that no longer
@@ -354,23 +400,33 @@ final class GalleryModel {
         guard !isImporting else { return }
         let toImport = filesToImport
         guard !toImport.isEmpty else { return }
+        let album = effectiveAlbumTitle
 
         isImporting = true
         importError = nil
+        importResult = nil
         lastImportSummary = nil
         importCompleted = 0
         importTotal = toImport.count
 
         Task { [weak self] in
             do {
-                try await PhotoImporter.importFiles(toImport) { completed, total in
+                let result = try await PhotoImporter.importFiles(
+                    toImport,
+                    albumTitle: album
+                ) { completed, total in
                     Task { @MainActor in
                         self?.importCompleted = completed
                         self?.importTotal = total
                     }
                 }
                 self?.isImporting = false
-                self?.lastImportSummary = "Imported \(toImport.count) files to \(PhotoImporter.albumTitle)."
+                self?.importResult = result
+                if result.hasIssues {
+                    self?.lastImportSummary = "Imported \(result.importedCount) of \(toImport.count) files to \(result.albumTitle) (\(result.rejectedCount) rejected)."
+                } else {
+                    self?.lastImportSummary = "Imported \(result.importedCount) files to \(result.albumTitle)."
+                }
             } catch {
                 self?.isImporting = false
                 self?.importError = error.localizedDescription

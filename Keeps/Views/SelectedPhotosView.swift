@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 /// Overview of every picked shot across all cards and folders, with
 /// per-file sizes and a summary of what will be imported.
@@ -7,6 +8,10 @@ struct SelectedPhotosView: View {
     @State private var showClearConfirmation = false
     @State private var viewerShots: [Shot] = []
     @State private var viewerIndex: Int?
+    @State private var isExporting = false
+    @State private var exportCompleted = 0
+    @State private var exportTotal = 0
+    @State private var exportResult: PhotoExportResult?
 
     private var selectedShots: [Shot] { model.pickedShotList }
     private var selectedSources: [URL] {
@@ -111,6 +116,8 @@ struct SelectedPhotosView: View {
             .overlay {
                 if model.isImporting {
                     importOverlay
+                } else if isExporting {
+                    exportOverlay
                 }
             }
         }
@@ -121,6 +128,17 @@ struct SelectedPhotosView: View {
             ProgressView(value: Double(model.importCompleted), total: Double(max(model.importTotal, 1)))
                 .frame(width: 240)
             Text("Importing \(model.importCompleted) of \(model.importTotal)…")
+                .font(.callout)
+        }
+        .padding(24)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var exportOverlay: some View {
+        VStack(spacing: 12) {
+            ProgressView(value: Double(exportCompleted), total: Double(max(exportTotal, 1)))
+                .frame(width: 240)
+            Text("Exporting \(exportCompleted) of \(exportTotal)…")
                 .font(.callout)
         }
         .padding(24)
@@ -148,7 +166,19 @@ struct SelectedPhotosView: View {
             Button("Clear Selection", role: .destructive) {
                 showClearConfirmation = true
             }
-            .disabled(selectedShots.isEmpty || model.isImporting)
+            .disabled(selectedShots.isEmpty || model.isImporting || isExporting)
+            Button {
+                chooseExportFolder()
+            } label: {
+                if isExporting {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Label("Export…", systemImage: "square.and.arrow.up")
+                }
+            }
+            .help("Copy the selected files to a folder instead of importing into Photos")
+            .disabled(model.filesToImport.isEmpty || model.isImporting || isExporting)
             Button {
                 model.importSelected()
             } label: {
@@ -160,9 +190,82 @@ struct SelectedPhotosView: View {
                 }
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(model.filesToImport.isEmpty || model.isImporting)
+            .disabled(model.filesToImport.isEmpty || model.isImporting || isExporting)
         }
         .padding(16)
+        .alert(exportAlertTitle, isPresented: Binding(
+            get: { exportResult != nil },
+            set: { isPresented in
+                if !isPresented {
+                    exportResult = nil
+                }
+            }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(exportAlertMessage)
+        }
+    }
+
+    private func chooseExportFolder() {
+        let files = model.filesToImport
+        guard !files.isEmpty else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Export"
+        panel.message = "Choose a folder to copy \(files.count) files into."
+        guard panel.runModal() == .OK, let directory = panel.url else { return }
+        startExport(files, to: directory)
+    }
+
+    private func startExport(_ files: [PhotoFile], to directory: URL) {
+        isExporting = true
+        exportCompleted = 0
+        exportTotal = files.count
+        exportResult = nil
+
+        Task {
+            let result = await PhotoFileActions.export(files, to: directory) { completed, total in
+                Task { @MainActor in
+                    exportCompleted = completed
+                    exportTotal = total
+                }
+            }
+            isExporting = false
+            exportResult = result
+        }
+    }
+
+    private var exportAlertTitle: String {
+        guard let exportResult else { return "" }
+        if exportResult.exportedCount == 0 {
+            return "No Files Exported"
+        }
+        return exportResult.failedCount == 0
+            ? "Export Complete"
+            : "Export Completed with Issues"
+    }
+
+    private var exportAlertMessage: String {
+        guard let exportResult else { return "" }
+        let total = exportResult.exportedCount + exportResult.failedCount
+        var lines: [String] = []
+        if exportResult.exportedCount > 0 {
+            lines.append("Exported \(exportResult.exportedCount) of \(total) files to “\(exportResult.destination.lastPathComponent)”.")
+        } else {
+            lines.append("None of the \(total) files could be exported to “\(exportResult.destination.lastPathComponent)”.")
+        }
+        if !exportResult.failedFiles.isEmpty {
+            lines.append("")
+            lines.append("Failed:")
+            for failure in exportResult.failedFiles {
+                lines.append("• \(failure.fileName) — \(failure.reason)")
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 }
 

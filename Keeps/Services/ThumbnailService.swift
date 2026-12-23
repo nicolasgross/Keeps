@@ -27,8 +27,21 @@ nonisolated enum ThumbnailService {
 
     private static let cacheRoot: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return base.appendingPathComponent("Keeps/Thumbnails", isDirectory: true)
+    }()
+
+    /// Previous app name's cache location, removed when clearing the cache.
+    private static let legacyCacheRoot: URL = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return base.appendingPathComponent("LumixCardImporter/Thumbnails", isDirectory: true)
     }()
+
+    /// Caps for the on-disk thumbnail/preview cache.
+    private static let maxDiskCacheBytes: Int64 = 512 * 1024 * 1024
+    private static let maxCacheAge: TimeInterval = 30 * 24 * 60 * 60
+    private static let maintenanceInterval: TimeInterval = 300
+    private static let maintenanceLock = NSLock()
+    private static var lastMaintenance = Date.distantPast
 
     /// Keeps gallery thumbnails in their own cache so full-screen previews
     /// don't evict the grid's images.
@@ -72,6 +85,88 @@ nonisolated enum ThumbnailService {
         if largePreviewCache.object(forKey: key as NSString) != nil { return }
         Task(priority: .utility) {
             _ = await largePreview(for: file)
+        }
+    }
+
+    /// Current size of the on-disk preview cache in bytes.
+    static func diskCacheSize() async -> Int64 {
+        await Task.detached(priority: .utility) {
+            computeDiskCacheSize()
+        }.value
+    }
+
+    /// Removes all in-memory and on-disk cached thumbnails/previews.
+    static func clearCache() async {
+        thumbnailCache.removeAllObjects()
+        largePreviewCache.removeAllObjects()
+        await Task.detached(priority: .userInitiated) {
+            let fileManager = FileManager.default
+            try? fileManager.removeItem(at: cacheRoot)
+            try? fileManager.removeItem(at: legacyCacheRoot)
+        }.value
+    }
+
+    /// Runs cache eviction at most once every few minutes. Safe to call often.
+    static func maintainCacheIfNeeded() {
+        maintenanceLock.lock()
+        let now = Date()
+        let shouldRun = now.timeIntervalSince(lastMaintenance) >= maintenanceInterval
+        if shouldRun {
+            lastMaintenance = now
+        }
+        maintenanceLock.unlock()
+        guard shouldRun else { return }
+        Task.detached(priority: .utility) {
+            enforceCacheLimits()
+        }
+    }
+
+    private static func computeDiskCacheSize() -> Int64 {
+        let keys: Set<URLResourceKey> = [.fileSizeKey]
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: cacheRoot,
+            includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        return urls.reduce(Int64(0)) { total, url in
+            let size = (try? url.resourceValues(forKeys: keys))?.fileSize ?? 0
+            return total + Int64(size)
+        }
+    }
+
+    /// Deletes cache files older than `maxCacheAge`, then trims the oldest
+    /// files until the cache fits under `maxDiskCacheBytes`.
+    private static func enforceCacheLimits() {
+        let fileManager = FileManager.default
+        // Drop the legacy app-name cache once the new location is in use.
+        try? fileManager.removeItem(at: legacyCacheRoot)
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        guard let urls = try? fileManager.contentsOfDirectory(
+            at: cacheRoot,
+            includingPropertiesForKeys: Array(keys),
+            options: [.skipsHiddenFiles]
+        ) else { return }
+
+        let now = Date()
+        var entries: [(url: URL, size: Int64, modified: Date)] = []
+        for url in urls {
+            guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+            let modified = values.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(modified) > maxCacheAge {
+                try? fileManager.removeItem(at: url)
+                continue
+            }
+            entries.append((url, Int64(values.fileSize ?? 0), modified))
+        }
+
+        var total = entries.reduce(Int64(0)) { $0 + $1.size }
+        guard total > maxDiskCacheBytes else { return }
+
+        entries.sort { $0.modified < $1.modified }
+        let target = maxDiskCacheBytes * 4 / 5
+        for entry in entries where total > target {
+            try? fileManager.removeItem(at: entry.url)
+            total -= entry.size
         }
     }
 
@@ -177,6 +272,7 @@ nonisolated enum ThumbnailService {
         do {
             try FileManager.default.createDirectory(at: cacheRoot, withIntermediateDirectories: true)
             try (data as Data).write(to: url, options: .atomic)
+            maintainCacheIfNeeded()
         } catch {
             // Cache write failures are non-fatal; the decoded image is still returned.
         }

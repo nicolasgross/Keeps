@@ -5,6 +5,8 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var model: GalleryModel
     @Environment(\.dismiss) private var dismiss
+    @State private var cacheSize: Int64?
+    @State private var isClearingCache = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -24,11 +26,40 @@ struct SettingsView: View {
             }
 
             Section {
-                LabeledContent("Destination album", value: PhotoImporter.albumTitle)
+                LabeledContent("Destination album") {
+                    TextField(PhotoImporter.defaultAlbumTitle, text: $model.albumTitle)
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 200)
+                }
             } header: {
                 Text("Photos")
             } footer: {
-                Text("Imported photos are added to this album. iCloud Photos uploads them from there.")
+                Text("Imported photos are added to this album. Leave empty to use “\(PhotoImporter.defaultAlbumTitle)”. iCloud Photos uploads them from there.")
+            }
+
+            Section {
+                LabeledContent("Thumbnail cache") {
+                    Text(cacheSize.map { $0.formattedFileSize } ?? "Calculating…")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                Button {
+                    clearCache()
+                } label: {
+                    HStack(spacing: 6) {
+                        if isClearingCache {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text("Clear Cache")
+                    }
+                }
+                .disabled(isClearingCache)
+            } header: {
+                Text("Cache")
+            } footer: {
+                Text("Cached thumbnails and previews are always regenerated when needed. Old or oversized cache files are removed automatically.")
             }
             }
             .formStyle(.grouped)
@@ -46,6 +77,18 @@ struct SettingsView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .frame(width: 480)
+        .frame(width: 500)
+        .task {
+            cacheSize = await ThumbnailService.diskCacheSize()
+        }
+    }
+
+    private func clearCache() {
+        isClearingCache = true
+        Task {
+            await ThumbnailService.clearCache()
+            cacheSize = await ThumbnailService.diskCacheSize()
+            isClearingCache = false
+        }
     }
 }

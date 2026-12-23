@@ -42,13 +42,18 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView(model: model)
         }
-        .alert("Import failed", isPresented: Binding(
-            get: { model.importError != nil },
-            set: { if !$0 { model.importError = nil } }
+        .alert(importAlertTitle, isPresented: Binding(
+            get: { model.importError != nil || model.importResult != nil },
+            set: { isPresented in
+                if !isPresented {
+                    model.importError = nil
+                    model.importResult = nil
+                }
+            }
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(model.importError ?? "")
+            Text(importAlertMessage)
         }
         .onAppear {
             model.startMonitoring()
@@ -91,8 +96,13 @@ struct ContentView: View {
 
             Section {
                 ForEach(model.folderSources, id: \.self) { folder in
+                    let isMissing = model.isFolderMissing(folder)
                     HStack {
-                        Label(folder.lastPathComponent, systemImage: "folder")
+                        Label(
+                            folder.lastPathComponent,
+                            systemImage: isMissing ? "folder.badge.questionmark" : "folder"
+                        )
+                        .foregroundStyle(isMissing ? Color.secondary : Color.primary)
                         Spacer()
                         Button {
                             model.removeFolderSource(folder)
@@ -101,8 +111,13 @@ struct ContentView: View {
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.secondary)
-                        .help("Remove \(folder.lastPathComponent) from the list")
+                        .help(isMissing
+                              ? "Remove missing folder \(folder.lastPathComponent) from the list"
+                              : "Remove \(folder.lastPathComponent) from the list")
                     }
+                    .help(isMissing
+                          ? "Folder not found at \(folder.path)"
+                          : folder.path)
                     .tag(SidebarSelection.source(folder))
                 }
             } header: {
@@ -194,13 +209,75 @@ struct ContentView: View {
             ContentUnavailableView(
                 "Insert SD Card",
                 systemImage: "sdcard",
-                description: Text("Insert the SD card from your Lumix S9.\nYour photos will appear here for picking and import.")
+                description: Text("Insert an SD card or add a folder of photos.\nYour photos will appear here for picking and import.")
             )
         } else if model.isScanning {
             ContentUnavailableView("Scanning card…", systemImage: "hourglass")
+        } else if let scanError = model.scanError {
+            ContentUnavailableView {
+                Label("Can’t Read Source", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(scanError)
+            } actions: {
+                Button("Try Again") {
+                    model.refreshSelectedSource()
+                }
+                if let source = model.selectedVolume,
+                   model.folderSources.contains(source) {
+                    Button("Remove Folder from Sidebar", role: .destructive) {
+                        model.removeFolderSource(source)
+                    }
+                }
+            }
         } else {
             GalleryView(model: model)
         }
+    }
+
+    // MARK: Import report
+
+    private var importAlertTitle: String {
+        if model.importError != nil {
+            return "Import Failed"
+        }
+        if let result = model.importResult {
+            if result.importedCount == 0 {
+                return "No Photos Imported"
+            }
+            return result.rejectedCount == 0
+                ? "Import Successful"
+                : "Import Completed with Issues"
+        }
+        return ""
+    }
+
+    private var importAlertMessage: String {
+        if let error = model.importError {
+            return error
+        }
+        guard let result = model.importResult else { return "" }
+        if result.rejectedCount == 0 {
+            let fileWord = result.importedCount == 1 ? "file" : "files"
+            return "Successfully imported \(result.importedCount) \(fileWord) to “\(result.albumTitle)” in Photos."
+        }
+        let total = result.importedCount + result.rejectedCount
+        var lines: [String] = []
+        if result.importedCount > 0 {
+            lines.append("Imported \(result.importedCount) of \(total) files to “\(result.albumTitle)”.")
+        } else {
+            lines.append("None of the \(result.rejectedCount) files could be imported to “\(result.albumTitle)”.")
+        }
+        if !result.importedFiles.isEmpty {
+            lines.append("")
+            lines.append("Imported:")
+            lines.append(contentsOf: result.importedFiles.map { "• \($0)" })
+        }
+        if !result.rejectedFiles.isEmpty {
+            lines.append("")
+            lines.append("Rejected:")
+            lines.append(contentsOf: result.rejectedFiles.map { "• \($0)" })
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: Refresh

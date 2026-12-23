@@ -1,5 +1,23 @@
 import Foundation
 
+/// Errors that prevent a card or folder from being scanned.
+nonisolated enum CardScannerError: LocalizedError {
+    case missingSource(URL)
+    case notDirectory(URL)
+    case unreadableSource(URL, detail: String)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingSource(let url):
+            "“\(url.lastPathComponent)” no longer exists at \(url.path)."
+        case .notDirectory(let url):
+            "“\(url.lastPathComponent)” is not a folder or volume."
+        case .unreadableSource(let url, let detail):
+            "Could not read “\(url.lastPathComponent)”: \(detail)"
+        }
+    }
+}
+
 /// Finds removable volumes (SD cards) and scans them for photos.
 /// The card is only ever read from — nothing is written back to it.
 enum CardScanner {
@@ -45,21 +63,48 @@ enum CardScanner {
             }
     }
 
-    /// Recursively collects JPEG and RAW photo files on a volume.
-    nonisolated static func scanPhotos(on volume: URL) -> [PhotoFile] {
+    /// Recursively collects JPEG and RAW photo files on a volume, throwing
+    /// a descriptive error when the volume is missing or cannot be read.
+    nonisolated static func scanPhotos(on volume: URL) throws -> [PhotoFile] {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: volume.path, isDirectory: &isDirectory) else {
+            throw CardScannerError.missingSource(volume)
+        }
+        guard isDirectory.boolValue else {
+            throw CardScannerError.notDirectory(volume)
+        }
+        guard FileManager.default.isReadableFile(atPath: volume.path) else {
+            throw CardScannerError.unreadableSource(volume, detail: "Permission denied.")
+        }
+
+        var enumerationError: Error?
         guard let enumerator = FileManager.default.enumerator(
             at: volume,
             includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else { return [] }
+            options: [.skipsHiddenFiles],
+            errorHandler: { _, error in
+                enumerationError = error
+                return false
+            }
+        ) else {
+            throw CardScannerError.unreadableSource(volume, detail: "Could not open the folder.")
+        }
 
         var files: [PhotoFile] = []
         for case let url as URL in enumerator {
+            if Task.isCancelled { break }
             let ext = url.pathExtension.lowercased()
             guard photoExtensions.contains(ext) else { continue }
             let kind: PhotoFile.Kind = PhotoFile.jpegExtensions.contains(ext) ? .jpeg : .raw
             let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { Int64($0) }
             files.append(PhotoFile(url: url, kind: kind, fileSize: fileSize))
+        }
+
+        if let enumerationError {
+            throw CardScannerError.unreadableSource(
+                volume,
+                detail: enumerationError.localizedDescription
+            )
         }
 
         // Sort by base name so RAW+JPEG pairs of a shot sit next to each other.

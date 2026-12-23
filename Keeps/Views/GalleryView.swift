@@ -17,6 +17,31 @@ struct GalleryView: View {
     }
 
     var body: some View {
+        Group {
+            if model.sortedShots.isEmpty {
+                ContentUnavailableView(
+                    "No Pictures Found",
+                    systemImage: "photo.on.rectangle.angled",
+                    description: Text(emptyDescription)
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                gallery
+            }
+        }
+        .overlay {
+            if model.isImporting {
+                importOverlay
+            }
+        }
+    }
+
+    private var emptyDescription: String {
+        let location = model.selectedVolume?.lastPathComponent ?? "this location"
+        return "No supported JPEG or RAW photos were found in “\(location)”."
+    }
+
+    private var gallery: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailWidth))], spacing: 12) {
                 ForEach(Array(model.sortedShots.enumerated()), id: \.element.id) { index, shot in
@@ -59,11 +84,6 @@ struct GalleryView: View {
                 }
             }
             .padding(8)
-        }
-        .overlay {
-            if model.isImporting {
-                importOverlay
-            }
         }
         .overlay {
             if let index = viewerIndex, index < model.sortedShots.count {
