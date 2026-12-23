@@ -118,8 +118,8 @@ struct ModelsTests {
 
     @Test func shotFileSizeSummaries() {
         let both = TestSupport.makeShot(baseName: "IMG_0001", jpegSize: 1_000, rawSize: 2_000)
-        #expect(both.fileSizeSummary == "\(Int64(1_000).formattedFileSize) + \(Int64(2_000).formattedFileSize)")
-        #expect(both.fileSizeDetails == "JPEG \(Int64(1_000).formattedFileSize) · RAW \(Int64(2_000).formattedFileSize)")
+        #expect(both.fileSizeSummary == "\(Int64(2_000).formattedFileSize) + \(Int64(1_000).formattedFileSize)")
+        #expect(both.fileSizeDetails == "RAW \(Int64(2_000).formattedFileSize) · JPEG \(Int64(1_000).formattedFileSize)")
 
         let noSizes = TestSupport.makeShot(baseName: "IMG_0002", jpegSize: nil, rawSize: nil)
         #expect(noSizes.fileSizeSummary == nil)

@@ -214,16 +214,18 @@ nonisolated struct Shot: Identifiable, Hashable {
         [jpeg, raw].compactMap { $0 }
     }
 
-    /// Compact file size line for the gallery cell, e.g. “8.2 MB + 24.1 MB”.
+    /// Compact file size line for the gallery cell, e.g. “24.1 MB + 8.2 MB”.
+    /// Lists RAW before JPEG to match `formatLabel`.
     var fileSizeSummary: String? {
-        let parts = files.compactMap(\.formattedSize)
+        let parts = [raw, jpeg].compactMap { $0?.formattedSize }
         return parts.isEmpty ? nil : parts.joined(separator: " + ")
     }
 
-    /// Detailed per-file sizes, e.g. “JPEG 8.2 MB · RAW 24.1 MB”.
+    /// Detailed per-file sizes, e.g. “RAW 24.1 MB · JPEG 8.2 MB”.
     var fileSizeDetails: String? {
-        let parts = files.compactMap { file in
-            file.formattedSize.map { "\(file.kind.displayName) \($0)" }
+        let parts = [raw, jpeg].compactMap { file -> String? in
+            guard let file, let size = file.formattedSize else { return nil }
+            return "\(file.kind.displayName) \(size)"
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

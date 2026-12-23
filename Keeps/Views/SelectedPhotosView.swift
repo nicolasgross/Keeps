@@ -270,10 +270,10 @@ private struct SelectedPhotoCell: View {
                     .textSelection(.enabled)
             }
 
-            // Always show JPEG and RAW rows so cards with single-format
+            // Always show RAW and JPEG rows so cards with single-format
             // shots keep the same height and aligned details.
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(PhotoFile.Kind.allCases, id: \.self) { kind in
+                ForEach([PhotoFile.Kind.raw, .jpeg], id: \.self) { kind in
                     HStack(spacing: 4) {
                         Text(kind.displayName)
                             .font(.caption2.weight(.semibold))
