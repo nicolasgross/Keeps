@@ -52,6 +52,19 @@ enum PhotoFileActions {
         return panel.runModal() == .OK ? panel.urls : []
     }
 
+    /// Presents the standard open panel for choosing an export destination.
+    @MainActor
+    static func chooseExportFolder(fileCount: Int) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Export"
+        panel.message = "Choose a folder to copy \(fileCount) files into."
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
     /// Copies the given files into `directory`, preserving names and adding
     /// a numeric suffix when needed so two sources never overwrite each other.
     /// Cancelling the calling task stops before copying the next file.

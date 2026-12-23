@@ -21,8 +21,6 @@ nonisolated enum CardScannerError: LocalizedError {
 /// Finds removable volumes (SD cards) and scans them for photos.
 /// The card is only ever read from — nothing is written back to it.
 nonisolated enum CardScanner {
-    static let photoExtensions: Set<String> = PhotoFile.photoExtensions
-
     /// A volume that looks like a camera card (contains a DCIM folder).
     static func isCameraVolume(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: url.appendingPathComponent("DCIM").path)
@@ -56,8 +54,8 @@ nonisolated enum CardScanner {
         return entries
             .filter { isDirectory($0) && Self.isExternal($0) }
             .sorted { a, b in
-                let aHasDCIM = FileManager.default.fileExists(atPath: a.appendingPathComponent("DCIM").path)
-                let bHasDCIM = FileManager.default.fileExists(atPath: b.appendingPathComponent("DCIM").path)
+                let aHasDCIM = isCameraVolume(a)
+                let bHasDCIM = isCameraVolume(b)
                 if aHasDCIM != bHasDCIM { return aHasDCIM }
                 return a.lastPathComponent < b.lastPathComponent
             }
@@ -94,7 +92,7 @@ nonisolated enum CardScanner {
         for case let url as URL in enumerator {
             if Task.isCancelled { break }
             let ext = url.pathExtension.lowercased()
-            guard photoExtensions.contains(ext) else { continue }
+            guard PhotoFile.photoExtensions.contains(ext) else { continue }
             let kind: PhotoFile.Kind = PhotoFile.jpegExtensions.contains(ext) ? .jpeg : .raw
             let fileSize = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { Int64($0) }
             files.append(PhotoFile(url: url, kind: kind, fileSize: fileSize))

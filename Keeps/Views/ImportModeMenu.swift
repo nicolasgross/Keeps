@@ -6,8 +6,6 @@ struct ImportModeMenu: View {
     let shot: Shot
     /// Compact label for tight layouts such as the selected-photos grid.
     var compact = false
-    /// Optional shortcut key shown in the tooltip, e.g. "I".
-    var shortcutHint: String? = nil
 
     var body: some View {
         Menu {
@@ -34,6 +32,6 @@ struct ImportModeMenu: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .help("Choose the import format for \(shot.baseName)\(shortcutHint.map { " (\($0))" } ?? "")")
+        .help("Choose the import format for \(shot.baseName)")
     }
 }

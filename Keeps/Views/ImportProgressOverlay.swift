@@ -13,29 +13,17 @@ struct ImportProgressOverlay: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-                .controlSize(.regular)
-
-            if model.importPhase == .savingToLibrary {
-                Text("Saving \(model.importTotal) \(fileWord) to Photos…")
-                    .font(.callout)
-                Text("Photos is finishing the import. Large files can take a moment.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            } else {
-                Text("Importing \(model.importCompleted) of \(model.importTotal)…")
-                    .font(.callout)
-                Button("Cancel") {
-                    model.cancelImport()
-                }
-                .help("Stop importing before the next file")
-            }
+        if model.importPhase == .savingToLibrary {
+            TransferProgressOverlay(
+                title: "Saving \(model.importTotal) \(fileWord) to Photos…",
+                detail: "Photos is finishing the import. Large files can take a moment."
+            )
+        } else {
+            TransferProgressOverlay(
+                title: "Importing \(model.importCompleted) of \(model.importTotal)…",
+                cancelHelp: "Stop importing before the next file",
+                onCancel: { model.cancelImport() }
+            )
         }
-        .frame(maxWidth: 280)
-        .padding(24)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityElement(children: .contain)
     }
 }

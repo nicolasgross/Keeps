@@ -1,8 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// Grid of all shots on the card (one cell per JPEG+RAW shot) with
-/// name, capture date and pick badges.
+/// Grid of all shots in the current source (one cell per JPEG+RAW shot)
+/// with name, capture date and pick badges.
 struct GalleryView: View {
     let model: GalleryModel
     @State private var viewerIndex: Int?
@@ -22,14 +22,10 @@ struct GalleryView: View {
         CGFloat(model.thumbnailSize)
     }
 
-    /// Cell height keeps the 3:2 photo aspect ratio of the original layout.
-    private var thumbnailHeight: CGFloat {
-        thumbnailWidth * (2.0 / 3.0)
-    }
-
     var body: some View {
+        let shots = model.sortedShots
         Group {
-            if model.sortedShots.isEmpty {
+            if shots.isEmpty {
                 ContentUnavailableView(
                     "No Pictures Found",
                     systemImage: "photo.on.rectangle.angled",
@@ -37,7 +33,7 @@ struct GalleryView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                gallery
+                gallery(shots)
             }
         }
         .overlay {
@@ -52,127 +48,113 @@ struct GalleryView: View {
         return "No supported JPEG or RAW photos were found in “\(location)”."
     }
 
-    private var gallery: some View {
+    private func gallery(_ shots: [Shot]) -> some View {
         ScrollViewReader { proxy in
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailWidth))], spacing: 12) {
-                ForEach(Array(model.sortedShots.enumerated()), id: \.element.id) { index, shot in
-                    let isSelected = model.gallerySelectedShotIDs.contains(shot.id)
-                    ZStack(alignment: .topTrailing) {
-                        GalleryCell(
-                            shot: shot,
-                            thumbnailFormat: model.thumbnailFormat,
-                            isPicked: model.isPicked(shot),
-                            isSelected: isSelected,
-                            isOverridden: model.modeOverrides[shot.id] != nil,
-                            date: model.shotDates[shot.id],
-                            width: thumbnailWidth
-                        )
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            handleClick(on: shot)
-                        }
-                        .simultaneousGesture(
-                            TapGesture(count: 2).onEnded {
-                                openViewer(at: index)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailWidth))], spacing: 12) {
+                    ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
+                        let isSelected = model.gallerySelectedShotIDs.contains(shot.id)
+                        ZStack(alignment: .topTrailing) {
+                            GalleryCell(
+                                shot: shot,
+                                thumbnailFormat: model.thumbnailFormat,
+                                isPicked: model.isPicked(shot),
+                                isSelected: isSelected,
+                                isOverridden: model.modeOverrides[shot.id] != nil,
+                                date: model.shotDates[shot.id],
+                                width: thumbnailWidth
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                handleClick(on: shot)
                             }
-                        )
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(accessibilityLabel(for: shot))
-                        .accessibilityHint("Double-click to open in the full-screen viewer. Arrow keys or H J K L move the selection, and Space picks or unpicks.")
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                        .accessibilityAction {
-                            model.selectGalleryShot(shot)
-                            openViewer(at: index)
-                        }
-                        .accessibilityAction(named: "Select") {
-                            model.selectGalleryShot(shot)
-                        }
-                        .contextMenu {
-                            Button("Open in Full-Screen Viewer") {
+                            .simultaneousGesture(
+                                TapGesture(count: 2).onEnded {
+                                    openViewer(at: index, in: shots)
+                                }
+                            )
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(accessibilityLabel(for: shot))
+                            .accessibilityHint("Double-click to open in the full-screen viewer. Arrow keys or H J K L move the selection, and Space picks or unpicks.")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityAction {
                                 model.selectGalleryShot(shot)
-                                openViewer(at: index)
+                                openViewer(at: index, in: shots)
                             }
-                            Button(model.isPicked(shot) ? "Unpick" : "Pick") {
+                            .accessibilityAction(named: "Select") {
                                 model.selectGalleryShot(shot)
-                                model.togglePick(shot)
                             }
-                            Divider()
-                            Button("Show in Finder") {
-                                PhotoFileActions.showInFinder(shot.files)
+                            .contextMenu {
+                                Button("Open in Full-Screen Viewer") {
+                                    model.selectGalleryShot(shot)
+                                    openViewer(at: index, in: shots)
+                                }
+                                Button(model.isPicked(shot) ? "Unpick" : "Pick") {
+                                    model.selectGalleryShot(shot)
+                                    model.togglePick(shot)
+                                }
+                                Divider()
+                                shotFileMenuItems(for: shot)
                             }
-                            Button(shot.hasBoth ? "Copy File Paths" : "Copy File Path") {
-                                PhotoFileActions.copyPaths(shot.files)
-                            }
-                        }
 
-                        Button {
-                            model.togglePick(shot)
-                            isGalleryFocused = true
-                        } label: {
-                            Image(systemName: model.isPicked(shot) ? "heart.fill" : "heart")
-                                .foregroundStyle(
-                                    model.isPicked(shot) ? Color.red : Color.secondary
-                                )
-                                .padding(6)
-                                .background(.ultraThinMaterial, in: Circle())
+                            PickButton(
+                                isPicked: model.isPicked(shot),
+                                title: model.isPicked(shot) ? "Remove pick" : "Pick"
+                            ) {
+                                model.togglePick(shot)
+                                isGalleryFocused = true
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .help(model.isPicked(shot) ? "Remove pick" : "Pick")
-                        .accessibilityLabel(model.isPicked(shot) ? "Remove pick" : "Pick")
-                        .accessibilityAddTraits(model.isPicked(shot) ? .isSelected : [])
-                        .padding(6)
+                        .help(shot.files.map(\.url.path).joined(separator: "\n"))
+                        .id(shot.id)
                     }
-                    .help(shot.files.map(\.url.path).joined(separator: "\n"))
-                    .id(shot.id)
+                }
+                .padding(8)
+            }
+            // Keep programmatic scroll-to-selection clear of the translucent
+            // toolbar when navigating upward with the keyboard.
+            .contentMargins(.top, 8, for: .scrollContent)
+            .onChange(of: model.galleryCurrentShotID) { _, newID in
+                guard let newID else { return }
+                withAnimation(.easeOut(duration: 0.12)) {
+                    proxy.scrollTo(newID, anchor: nil)
                 }
             }
-            .padding(8)
-        }
-        // Keep programmatic scroll-to-selection clear of the translucent
-        // toolbar when navigating upward with the keyboard.
-        .contentMargins(.top, 8, for: .scrollContent)
-        .onChange(of: model.galleryCurrentShotID) { _, newID in
-            guard let newID else { return }
-            withAnimation(.easeOut(duration: 0.12)) {
-                proxy.scrollTo(newID, anchor: nil)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width
+            } action: { newWidth in
+                gridWidth = newWidth
             }
-        }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { newWidth in
-            gridWidth = newWidth
-        }
-        .focusable()
-        .focused($isGalleryFocused)
-        .focusEffectDisabled()
-        .onKeyPress(phases: [.down, .repeat]) { press in
-            handleKeyPress(press)
-        }
-        .onAppear {
-            Task { @MainActor in
-                isGalleryFocused = true
+            .focusable()
+            .focused($isGalleryFocused)
+            .focusEffectDisabled()
+            .onKeyPress(phases: [.down, .repeat]) { press in
+                handleKeyPress(press)
             }
-        }
-        .overlay {
-            if let index = viewerIndex, index < model.sortedShots.count {
-                FullScreenViewer(
-                    model: model,
-                    shots: model.sortedShots,
-                    index: Binding(
-                        get: { viewerIndex ?? 0 },
-                        set: { viewerIndex = $0 }
-                    ),
-                    onClose: {
-                        viewerIndex = nil
-                        Task { @MainActor in
-                            isGalleryFocused = true
+            .onAppear {
+                Task { @MainActor in
+                    isGalleryFocused = true
+                }
+            }
+            .overlay {
+                if let index = viewerIndex, index < shots.count {
+                    FullScreenViewer(
+                        model: model,
+                        shots: shots,
+                        index: Binding(
+                            get: { viewerIndex ?? 0 },
+                            set: { viewerIndex = $0 }
+                        ),
+                        onClose: {
+                            viewerIndex = nil
+                            Task { @MainActor in
+                                isGalleryFocused = true
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
-        }
         }
     }
 
@@ -233,20 +215,14 @@ struct GalleryView: View {
             : .ignored
     }
 
-    private func openViewer(at index: Int) {
-        guard model.sortedShots.indices.contains(index) else { return }
+    private func openViewer(at index: Int, in shots: [Shot]) {
+        guard shots.indices.contains(index) else { return }
         viewerIndex = index
     }
 
     private func accessibilityLabel(for shot: Shot) -> String {
         var parts = [shot.baseName]
-        if shot.hasBoth {
-            parts.append("RAW and JPEG")
-        } else if shot.raw != nil {
-            parts.append("RAW")
-        } else {
-            parts.append("JPEG")
-        }
+        parts.append(shot.hasBoth ? "RAW and JPEG" : shot.formatLabel)
         if model.isPicked(shot) {
             parts.append("Picked")
         }
@@ -255,11 +231,9 @@ struct GalleryView: View {
         }
         return parts.joined(separator: ", ")
     }
-
 }
 
-/// One merged cell per shot: JPEG-preferred thumbnail, kind badge,
-/// pick heart, name and capture date.
+/// One merged cell per shot: thumbnail, format badge, name, date and sizes.
 private struct GalleryCell: View {
     let shot: Shot
     let thumbnailFormat: ThumbnailFormat
@@ -270,34 +244,13 @@ private struct GalleryCell: View {
     /// Cell width in points; height follows a 3:2 photo aspect ratio.
     let width: CGFloat
 
-    private var height: CGFloat { width * (2.0 / 3.0) }
-
-    private var kindLabel: String {
-        if shot.hasBoth { return "RAW+JPEG" }
-        return shot.raw != nil ? "RAW" : "JPEG"
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ZStack(alignment: .topLeading) {
-                if let file = shot.thumbnailFile(preferring: thumbnailFormat) {
-                    ThumbnailView(file: file)
-                        .frame(width: width, height: height)
-                } else {
-                    Rectangle()
-                        .fill(.quaternary)
-                        .frame(width: width, height: height)
-                }
-
-                Text(kindLabel)
-                    .font(.caption2.weight(.bold))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(.black.opacity(0.6), in: Capsule())
-                    .foregroundStyle(.white)
-                    .padding(6)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            ShotThumbnailView(
+                shot: shot,
+                thumbnailFormat: thumbnailFormat,
+                width: width
+            )
             .overlay(alignment: .bottomTrailing) {
                 if isOverridden {
                     Image(systemName: "slider.horizontal.3")
@@ -339,28 +292,5 @@ private struct GalleryCell: View {
             }
         }
         .frame(width: width)
-    }
-}
-
-/// Loads a cached thumbnail asynchronously.
-struct ThumbnailView: View {
-    let file: PhotoFile
-    @State private var image: NSImage?
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                Rectangle()
-                    .fill(.quaternary)
-                    .overlay { ProgressView().controlSize(.small) }
-            }
-        }
-        .task(id: file) {
-            image = await ThumbnailService.thumbnail(for: file)
-        }
     }
 }

@@ -83,12 +83,18 @@ nonisolated enum MetadataService {
         return metadata
     }
 
-    private static func dateSync(from stamp: String?) -> Date? {
-        guard let stamp else { return nil }
+    /// EXIF timestamps use a fixed POSIX format; reuse one formatter instead
+    /// of creating one for every file when loading a card.
+    private static let exifDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy:MM:dd HH:mm:ss"
-        return formatter.date(from: stamp)
+        return formatter
+    }()
+
+    private static func dateSync(from stamp: String?) -> Date? {
+        guard let stamp else { return nil }
+        return exifDateFormatter.date(from: stamp)
     }
 
     private static func fallbackDate(for file: PhotoFile) -> Date? {

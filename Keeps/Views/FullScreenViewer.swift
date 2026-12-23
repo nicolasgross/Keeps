@@ -1,5 +1,4 @@
 import SwiftUI
-import MapKit
 
 /// Full-screen viewer for culling shots.
 /// Keyboard: ← / → or H / L navigate, Space or P picks, V toggles JPEG/RAW,
@@ -31,7 +30,8 @@ struct FullScreenViewer: View {
     @FocusState private var isViewerFocused: Bool
 
     private var currentShot: Shot {
-        shots[min(max(index, 0), shots.count - 1)]
+        precondition(!shots.isEmpty, "FullScreenViewer requires at least one shot")
+        return shots[min(max(index, 0), shots.count - 1)]
     }
 
     private var currentFile: PhotoFile? {
@@ -47,56 +47,55 @@ struct FullScreenViewer: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 GeometryReader { geometry in
-                ZStack {
-                    Color.black
-                    viewerImage
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .scaleEffect(zoomScale)
-                        .offset(panOffset)
-                }
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .clipped()
-                .contentShape(Rectangle())
-                .gesture(
-                    MagnifyGesture(minimumScaleDelta: 0.01)
-                        .onChanged { handleMagnify($0, in: geometry.size) }
-                        .onEnded { _ in endMagnify(in: geometry.size) }
-                        .simultaneously(with:
-                            DragGesture(minimumDistance: 1)
-                                .onChanged { handleDrag($0, in: geometry.size) }
-                                .onEnded { _ in endDrag(in: geometry.size) }
-                        )
-                )
-                .onTapGesture(count: 2) {
-                    toggleDoubleClickZoom()
-                }
-                .simultaneousGesture(TapGesture(count: 1).onEnded {
-                    // Clicking the photo restores keyboard browsing after
-                    // interacting with a control in the bottom bar.
-                    isViewerFocused = true
-                })
-                .overlay(alignment: .topTrailing) {
-                    HStack(spacing: 8) {
-                        infoToggleButton
-                        closeButton
+                    ZStack {
+                        Color.black
+                        viewerImage
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .scaleEffect(zoomScale)
+                            .offset(panOffset)
                     }
-                    .padding(12)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    Text("\(index + 1) of \(shots.count)")
-                        .font(.caption.weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.black.opacity(0.6), in: Capsule())
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .gesture(
+                        MagnifyGesture(minimumScaleDelta: 0.01)
+                            .onChanged { handleMagnify($0, in: geometry.size) }
+                            .onEnded { _ in endMagnify(in: geometry.size) }
+                            .simultaneously(with:
+                                DragGesture(minimumDistance: 1)
+                                    .onChanged { handleDrag($0, in: geometry.size) }
+                                    .onEnded { _ in endDrag(in: geometry.size) }
+                            )
+                    )
+                    .onTapGesture(count: 2) {
+                        toggleDoubleClickZoom()
+                    }
+                    .simultaneousGesture(TapGesture(count: 1).onEnded {
+                        // Clicking the photo restores keyboard browsing after
+                        // interacting with a control in the bottom bar.
+                        isViewerFocused = true
+                    })
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: 8) {
+                            infoToggleButton
+                            closeButton
+                        }
                         .padding(12)
-                        .accessibilityLabel("Photo \(index + 1) of \(shots.count)")
-                }
-
-                .onAppear {
-                    canvasSize = geometry.size
-                }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        Text("\(index + 1) of \(shots.count)")
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.6), in: Capsule())
+                            .padding(12)
+                            .accessibilityLabel("Photo \(index + 1) of \(shots.count)")
+                    }
+                    .onAppear {
+                        canvasSize = geometry.size
+                    }
                     .onChange(of: geometry.size) { _, newSize in
                         canvasSize = newSize
                         panOffset = clampedOffset(panOffset, in: newSize)
@@ -390,7 +389,7 @@ struct FullScreenViewer: View {
 
             Picker("Import format", selection: importModeSelection) {
                 ForEach(currentShot.availableModes) { mode in
-                    Text(mode.segmentTitle)
+                    Text(mode.displayName)
                         .font(.body)
                         .frame(minWidth: 74)
                         .tag(mode)
@@ -424,7 +423,7 @@ struct FullScreenViewer: View {
                 // is currently previewed. Fixed width keeps the layout from
                 // shifting; RAW+JPEG gets extra room, single formats keep
                 // the original compact size.
-                Text(currentShot.formatSummary)
+                Text(currentShot.formatLabel)
                     .font(.caption2.weight(.semibold))
                     .frame(
                         width: currentShot.hasBoth ? 72 : 58,
@@ -618,342 +617,3 @@ struct FullScreenViewer: View {
         }
     }
 }
-
-private extension ImportMode {
-    var segmentTitle: String { displayName }
-}
-
-private extension Shot {
-    /// Formats available for this shot, independent of the preview variant.
-    var formatSummary: String {
-        if hasBoth { return "RAW+JPEG" }
-        return raw != nil ? "RAW" : "JPEG"
-    }
-}
-
-/// Trailing viewer sidebar showing file details, EXIF and location.
-private struct PhotoInfoSidebar: View {
-    let shot: Shot
-    let file: PhotoFile?
-    let metadata: PhotoMetadata?
-    let fallbackDate: Date?
-
-    @State private var showLargeMap = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Photo Info")
-                    .font(.headline)
-                Spacer()
-                if metadata == nil {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    fileSection
-                    imageSection
-                    exposureSection
-                    locationSection
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .background(.bar)
-        .sheet(isPresented: $showLargeMap) {
-            if let metadata, let latitude = metadata.latitude, let longitude = metadata.longitude {
-                GeoMapSheet(
-                    latitude: latitude,
-                    longitude: longitude,
-                    coordinateText: coordinateText(metadata) ?? ""
-                )
-            }
-        }
-    }
-
-    // MARK: Sections
-
-    /// Every section and row is always rendered, with an em dash for missing
-    /// values, so field positions never shift while browsing photos.
-    private var fileSection: some View {
-        infoSection("File") {
-            infoRow("File", file?.url.lastPathComponent)
-            infoRow("Format", file?.formatDisplayName)
-            infoRow("Size", file?.formattedSize)
-            infoRow("Dimensions", metadata.flatMap(dimensionsText))
-            infoRow("Captured", capturedText)
-        }
-    }
-
-    private var imageSection: some View {
-        infoSection("Camera") {
-            infoRow("Camera", metadata.flatMap(cameraText))
-            infoRow("Lens", metadata?.lensModel)
-            infoRow("Software", metadata?.software)
-        }
-    }
-
-    private var exposureSection: some View {
-        infoSection("Exposure") {
-            infoRow("Focal length", metadata.flatMap(focalLengthText))
-            infoRow("Aperture", metadata.flatMap { $0.fNumber.map(apertureText) })
-            infoRow("Shutter", metadata.flatMap { $0.exposureTime.flatMap(shutterText) })
-            infoRow("ISO", metadata.flatMap { $0.iso.map { "ISO \($0)" } })
-            infoRow("Exposure comp.", metadata.flatMap { $0.exposureBias.flatMap(exposureBiasText) })
-        }
-    }
-
-    private var locationSection: some View {
-        infoSection("Location") {
-            locationMap
-            infoRow("Coordinates", metadata.flatMap(coordinateText))
-            infoRow("Altitude", metadata.flatMap { $0.altitude.map(altitudeText) })
-        }
-    }
-
-    @ViewBuilder
-    private var locationMap: some View {
-        if let metadata, let latitude = metadata.latitude, let longitude = metadata.longitude {
-            Button {
-                showLargeMap = true
-            } label: {
-                EmbeddedGeoMap(latitude: latitude, longitude: longitude)
-                    .frame(height: 150)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(.quaternary, lineWidth: 1)
-                    }
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(5)
-                            .background(.black.opacity(0.55), in: Circle())
-                            .padding(6)
-                    }
-            }
-            .buttonStyle(.plain)
-            .help("Click to enlarge map")
-            .accessibilityLabel("Photo location map. Show larger map")
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(.quaternary)
-                VStack(spacing: 6) {
-                    Image(systemName: "mappin.slash")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                    Text("No location data")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(height: 150)
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(.quaternary, lineWidth: 1)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("No location data")
-        }
-    }
-
-    private func infoSection<Content: View>(
-        _ title: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 6) {
-                content()
-            }
-        }
-    }
-
-    private func infoRow(_ label: String, _ value: String?) -> some View {
-        let display = value.flatMap { $0.isEmpty ? nil : $0 }
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 88, alignment: .leading)
-            Text(display ?? "—")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(display == nil ? Color.secondary : Color.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(display ?? "")
-        }
-    }
-
-    // MARK: Formatting
-
-    private var capturedText: String? {
-        let date = metadata?.dateTaken ?? fallbackDate
-        return date?.formatted(date: .abbreviated, time: .standard)
-    }
-
-    private func dimensionsText(_ metadata: PhotoMetadata) -> String? {
-        guard let width = metadata.pixelWidth, let height = metadata.pixelHeight else {
-            return nil
-        }
-        return "\(width) × \(height) px"
-    }
-
-    private func cameraText(_ metadata: PhotoMetadata) -> String? {
-        switch (metadata.cameraMake, metadata.cameraModel) {
-        case let (make?, model?):
-            if model.lowercased().hasPrefix(make.lowercased()) {
-                return model
-            }
-            return "\(make) \(model)"
-        case let (make?, nil):
-            return make
-        case let (nil, model?):
-            return model
-        default:
-            return nil
-        }
-    }
-
-    private func coordinateText(_ metadata: PhotoMetadata) -> String? {
-        guard let latitude = metadata.latitude, let longitude = metadata.longitude else {
-            return nil
-        }
-        let latDirection = latitude >= 0 ? "N" : "S"
-        let lonDirection = longitude >= 0 ? "E" : "W"
-        return String(
-            format: "%.6f° %@, %.6f° %@",
-            abs(latitude), latDirection, abs(longitude), lonDirection
-        )
-    }
-
-    private func altitudeText(_ value: Double) -> String {
-        "\(numberText(value, maxDecimals: 1)) m"
-    }
-
-    private func focalLengthText(_ metadata: PhotoMetadata) -> String? {
-        guard let focal = metadata.focalLength, focal > 0 else { return nil }
-        let base = "\(numberText(focal)) mm"
-        if let equivalent = metadata.focalLength35mm, equivalent > 0 {
-            return "\(base) (\(equivalent) mm equiv.)"
-        }
-        return base
-    }
-
-    private func apertureText(_ value: Double) -> String {
-        "f/\(numberText(value))"
-    }
-
-    private func shutterText(_ value: Double) -> String? {
-        guard value > 0 else { return nil }
-        if value >= 0.5 {
-            return "\(numberText(value, maxDecimals: 1)) s"
-        }
-        let denominator = Int((1 / value).rounded())
-        return "1/\(denominator) s"
-    }
-
-    private func exposureBiasText(_ value: Double) -> String? {
-        guard value.isFinite else { return nil }
-        if abs(value) < 0.005 { return "0 EV" }
-        return String(format: "%+.1f EV", value)
-    }
-
-    private func numberText(_ value: Double, maxDecimals: Int = 1) -> String {
-        if abs(value - value.rounded()) < 0.05 {
-            return String(format: "%.0f", value)
-        }
-        return String(format: "%.\(maxDecimals)f", value)
-    }
-}
-
-/// Small, non-interactive map embedded in the info sidebar.
-private struct EmbeddedGeoMap: View {
-    let latitude: Double
-    let longitude: Double
-
-    var body: some View {
-        let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-        Map(
-            initialPosition: .region(MKCoordinateRegion(
-                center: coordinate,
-                span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
-            )),
-            interactionModes: []
-        ) {
-            Marker("Photo", systemImage: "camera.fill", coordinate: coordinate)
-                .tint(Color.accentColor)
-        }
-        .mapStyle(.standard)
-        .allowsHitTesting(false)
-    }
-}
-
-/// Larger, interactive map sheet opened from the sidebar map.
-private struct GeoMapSheet: View {
-    let latitude: Double
-    let longitude: Double
-    let coordinateText: String
-
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-        VStack(spacing: 0) {
-            HStack {
-                Text("Location")
-                    .font(.headline)
-                Spacer()
-                Button("Done") {
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            Map(
-                initialPosition: .region(MKCoordinateRegion(
-                    center: coordinate,
-                    span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
-                ))
-            ) {
-                Marker("Photo", systemImage: "camera.fill", coordinate: coordinate)
-                    .tint(Color.accentColor)
-            }
-            .mapStyle(.standard)
-
-            Divider()
-
-            HStack {
-                Text(coordinateText)
-                    .font(.caption)
-                    .monospacedDigit()
-                    .textSelection(.enabled)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-        }
-        .frame(width: 640, height: 500)
-    }
-}
-
-

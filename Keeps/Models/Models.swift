@@ -30,8 +30,9 @@ nonisolated enum ImportMode: String, CaseIterable, Identifiable, Codable {
 
 /// A single image file found on the SD card.
 nonisolated struct PhotoFile: Identifiable, Hashable {
-    enum Kind: String {
-        case raw, jpeg
+    enum Kind: String, CaseIterable {
+        // Declaration order is the display order: JPEG, RAW.
+        case jpeg, raw
 
         var displayName: String {
             switch self {
@@ -117,9 +118,21 @@ extension Int64 {
 
 /// Brief, non-modal feedback shown as a toast instead of an alert.
 struct StatusNotice: Identifiable, Equatable, Sendable {
+    enum Kind: Sendable {
+        case success
+        case cancellation
+
+        var systemImage: String {
+            switch self {
+            case .success: "checkmark.circle.fill"
+            case .cancellation: "xmark.circle.fill"
+            }
+        }
+    }
+
     let id = UUID()
     let message: String
-    let systemImage: String
+    let kind: Kind
 }
 
 /// Gallery ordering.
@@ -174,6 +187,12 @@ nonisolated struct Shot: Identifiable, Hashable {
 
     var hasBoth: Bool { jpeg != nil && raw != nil }
 
+    /// Short label for the formats present, e.g. “RAW+JPEG”, “RAW” or “JPEG”.
+    var formatLabel: String {
+        if hasBoth { return "RAW+JPEG" }
+        return raw != nil ? "RAW" : "JPEG"
+    }
+
     /// Default file used for the thumbnail: JPEG when available, otherwise RAW.
     var thumbnailFile: PhotoFile? { jpeg ?? raw }
 
@@ -193,13 +212,6 @@ nonisolated struct Shot: Identifiable, Hashable {
     /// Files present for this shot, JPEG first.
     var files: [PhotoFile] {
         [jpeg, raw].compactMap { $0 }
-    }
-
-    /// Combined size of all files present, when known.
-    var totalFileSize: Int64? {
-        let sizes = files.compactMap(\.fileSize)
-        guard !sizes.isEmpty else { return nil }
-        return sizes.reduce(0, +)
     }
 
     /// Compact file size line for the gallery cell, e.g. “8.2 MB + 24.1 MB”.

@@ -1,5 +1,4 @@
 import SwiftUI
-import AppKit
 
 /// Overview of every picked shot across all cards and folders, with
 /// per-file sizes and a summary of what will be imported.
@@ -8,16 +7,6 @@ struct SelectedPhotosView: View {
     @State private var showClearConfirmation = false
     @State private var viewerShots: [Shot] = []
     @State private var viewerIndex: Int?
-    @State private var isExporting = false
-    @State private var exportCompleted = 0
-    @State private var exportTotal = 0
-    @State private var exportResult: PhotoExportResult?
-    @State private var exportTask: Task<Void, Never>?
-
-    private var selectedShots: [Shot] { model.pickedShotList }
-    private var selectedSources: [URL] {
-        Array(Set(selectedShots.map(\.source)))
-    }
 
     /// Card width matches the gallery thumbnail width for the same slider
     /// setting, so thumbnails scale identically in both views.
@@ -26,21 +15,30 @@ struct SelectedPhotosView: View {
     }
 
     var body: some View {
+        let shots = model.pickedShotList
+        let filesToImport = model.filesToImport(from: shots)
         VStack(spacing: 0) {
-            header
+            header(shots: shots)
             Divider()
-            content
+            content(shots: shots)
             Divider()
-            footer
+            footer(shots: shots, filesToImport: filesToImport)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .alert("Clear Selected Photos?", isPresented: $showClearConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear All", role: .destructive) {
-                model.clearPicks()
+        .overlay {
+            if model.isImporting {
+                ImportProgressOverlay(model: model)
+            } else if model.isExporting {
+                TransferProgressOverlay(
+                    title: "Exporting \(model.exportCompleted) of \(model.exportTotal)…",
+                    progress: .determinate(
+                        completed: model.exportCompleted,
+                        total: model.exportTotal
+                    ),
+                    cancelHelp: "Stop exporting before the next file",
+                    onCancel: { model.cancelExport() }
+                )
             }
-        } message: {
-            Text("Remove all \(selectedShots.count) selected photos from the selection? Nothing on your cards or folders will be deleted.")
         }
         .overlay {
             if let index = viewerIndex, viewerShots.indices.contains(index) {
@@ -55,22 +53,48 @@ struct SelectedPhotosView: View {
                 )
             }
         }
+        .alert("Clear Selected Photos?", isPresented: $showClearConfirmation) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear All", role: .destructive) {
+                model.clearPicks()
+            }
+        } message: {
+            Text("Remove all \(shots.count) selected photos from the selection? Nothing on your cards or folders will be deleted.")
+        }
+        .alert(exportReport.title, isPresented: Binding(
+            get: { model.exportResult != nil },
+            set: { isPresented in
+                if !isPresented {
+                    model.exportResult = nil
+                }
+            }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(exportReport.message)
+        }
     }
 
-    private func openViewer(at index: Int) {
-        let shots = selectedShots
+    private func openViewer(shots: [Shot], at index: Int) {
         guard shots.indices.contains(index) else { return }
         viewerShots = shots
         viewerIndex = index
     }
 
+    private var exportReport: TransferReport {
+        guard let result = model.exportResult else {
+            return TransferReport(title: "", message: "")
+        }
+        return TransferReportFormatter.exportReport(result)
+    }
+
     // MARK: Header
 
-    private var header: some View {
+    private func header(shots: [Shot]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Selected Photos")
                 .font(.title2.weight(.semibold))
-            Text(summaryText)
+            Text(summaryText(for: shots))
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -78,20 +102,21 @@ struct SelectedPhotosView: View {
         .padding(16)
     }
 
-    private var summaryText: String {
-        guard !selectedShots.isEmpty else {
+    private func summaryText(for shots: [Shot]) -> String {
+        guard !shots.isEmpty else {
             return "No photos selected"
         }
-        let photoWord = selectedShots.count == 1 ? "photo" : "photos"
-        let locationWord = selectedSources.count == 1 ? "location" : "locations"
-        return "\(selectedShots.count) \(photoWord) from \(selectedSources.count) \(locationWord)"
+        let photoWord = shots.count == 1 ? "photo" : "photos"
+        let locationCount = Set(shots.map(\.source)).count
+        let locationWord = locationCount == 1 ? "location" : "locations"
+        return "\(shots.count) \(photoWord) from \(locationCount) \(locationWord)"
     }
 
     // MARK: Content
 
     @ViewBuilder
-    private var content: some View {
-        if selectedShots.isEmpty {
+    private func content(shots: [Shot]) -> some View {
+        if shots.isEmpty {
             ContentUnavailableView(
                 "No Selected Photos",
                 systemImage: "heart",
@@ -101,56 +126,35 @@ struct SelectedPhotosView: View {
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 14)], spacing: 14) {
-                    ForEach(Array(selectedShots.enumerated()), id: \.element.id) { index, shot in
+                    ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
                         SelectedPhotoCell(
                             model: model,
                             shot: shot,
                             date: model.shotDates[shot.id],
                             isFolderSource: model.folderSources.contains(shot.source),
                             width: cardWidth,
-                            onOpen: { openViewer(at: index) },
+                            isRemoveDisabled: model.isTransferring,
+                            onOpen: { openViewer(shots: shots, at: index) },
                             onRemove: { model.togglePick(shot) }
                         )
                     }
                 }
                 .padding(16)
             }
-            .overlay {
-                if model.isImporting {
-                    ImportProgressOverlay(model: model)
-                } else if isExporting {
-                    exportOverlay
-                }
-            }
         }
-    }
-
-    private var exportOverlay: some View {
-        VStack(spacing: 12) {
-            ProgressView(value: Double(exportCompleted), total: Double(max(exportTotal, 1)))
-                .frame(width: 240)
-            Text("Exporting \(exportCompleted) of \(exportTotal)…")
-                .font(.callout)
-            Button("Cancel") {
-                cancelExport()
-            }
-            .help("Stop exporting before the next file")
-        }
-        .padding(24)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .accessibilityElement(children: .contain)
     }
 
     // MARK: Footer
 
-    private var footer: some View {
-        HStack(spacing: 12) {
+    private func footer(shots: [Shot], filesToImport: [PhotoFile]) -> some View {
+        let totalSize = filesToImport.compactMap(\.fileSize).reduce(Int64(0), +)
+        return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                if selectedShots.isEmpty {
+                if shots.isEmpty {
                     Text("Nothing selected yet")
                         .font(.callout.weight(.medium))
                 } else {
-                    Text("\(model.filesToImport.count) files · \(model.totalImportSize.formattedFileSize)")
+                    Text("\(filesToImport.count) files · \(totalSize.formattedFileSize)")
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
                 }
@@ -162,11 +166,11 @@ struct SelectedPhotosView: View {
             Button("Clear Selection", role: .destructive) {
                 showClearConfirmation = true
             }
-            .disabled(selectedShots.isEmpty || model.isImporting || isExporting)
+            .disabled(shots.isEmpty || model.isTransferring)
             Button {
-                chooseExportFolder()
+                chooseExportFolder(fileCount: filesToImport.count)
             } label: {
-                if isExporting {
+                if model.isExporting {
                     ProgressView()
                         .controlSize(.small)
                 } else {
@@ -174,7 +178,7 @@ struct SelectedPhotosView: View {
                 }
             }
             .help("Copy the selected files to a folder instead of importing into Photos")
-            .disabled(model.filesToImport.isEmpty || model.isImporting || isExporting)
+            .disabled(filesToImport.isEmpty || model.isTransferring)
             Button {
                 model.importSelected()
             } label: {
@@ -182,110 +186,20 @@ struct SelectedPhotosView: View {
                     ProgressView()
                         .controlSize(.small)
                 } else {
-                    Label("Import (\(model.filesToImport.count))", systemImage: "photo.badge.plus")
+                    Label("Import (\(filesToImport.count))", systemImage: "photo.badge.plus")
                 }
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(model.filesToImport.isEmpty || model.isImporting || isExporting)
+            .disabled(filesToImport.isEmpty || model.isTransferring)
         }
         .padding(16)
-        .alert(exportAlertTitle, isPresented: Binding(
-            get: { exportResult != nil },
-            set: { isPresented in
-                if !isPresented {
-                    exportResult = nil
-                }
-            }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(exportAlertMessage)
+    }
+
+    private func chooseExportFolder(fileCount: Int) {
+        guard let directory = PhotoFileActions.chooseExportFolder(fileCount: fileCount) else {
+            return
         }
-    }
-
-    private func chooseExportFolder() {
-        let files = model.filesToImport
-        guard !files.isEmpty else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Export"
-        panel.message = "Choose a folder to copy \(files.count) files into."
-        guard panel.runModal() == .OK, let directory = panel.url else { return }
-        startExport(files, to: directory)
-    }
-
-    private func startExport(_ files: [PhotoFile], to directory: URL) {
-        exportTask?.cancel()
-        isExporting = true
-        exportCompleted = 0
-        exportTotal = files.count
-        exportResult = nil
-
-        exportTask = Task {
-            let result = await PhotoFileActions.export(files, to: directory) { completed, total in
-                Task { @MainActor in
-                    exportCompleted = completed
-                    exportTotal = total
-                }
-            }
-            isExporting = false
-            exportTask = nil
-
-            if result.cancelled {
-                if result.exportedCount > 0 {
-                    let total = result.exportedCount + result.failedCount
-                    model.showStatusNotice(
-                        "Export canceled. Copied \(result.exportedCount) of \(total) files to “\(result.destination.lastPathComponent)”.",
-                        systemImage: "xmark.circle.fill"
-                    )
-                } else {
-                    model.showStatusNotice("Export canceled.", systemImage: "xmark.circle.fill")
-                }
-                return
-            }
-
-            if result.failedCount > 0 {
-                exportResult = result
-            } else {
-                let fileWord = result.exportedCount == 1 ? "file" : "files"
-                model.showStatusNotice(
-                    "Exported \(result.exportedCount) \(fileWord) to “\(result.destination.lastPathComponent)”."
-                )
-            }
-        }
-    }
-
-    private func cancelExport() {
-        exportTask?.cancel()
-    }
-
-    private var exportAlertTitle: String {
-        guard let exportResult else { return "" }
-        return exportResult.exportedCount == 0
-            ? "No Files Exported"
-            : "Export Completed with Issues"
-    }
-
-    private var exportAlertMessage: String {
-        guard let exportResult else { return "" }
-        let total = exportResult.exportedCount + exportResult.failedCount
-        var lines: [String] = []
-        if exportResult.exportedCount > 0 {
-            lines.append("Exported \(exportResult.exportedCount) of \(total) files to “\(exportResult.destination.lastPathComponent)”.")
-        } else {
-            lines.append("None of the \(total) files could be exported to “\(exportResult.destination.lastPathComponent)”.")
-        }
-        if !exportResult.failedFiles.isEmpty {
-            lines.append("")
-            lines.append("Failed:")
-            for failure in exportResult.failedFiles {
-                lines.append("• \(failure.fileName) — \(failure.reason)")
-            }
-        }
-        return lines.joined(separator: "\n")
+        model.exportSelected(to: directory)
     }
 }
 
@@ -298,38 +212,19 @@ private struct SelectedPhotoCell: View {
     let isFolderSource: Bool
     /// Card width in points, matching the gallery thumbnail width.
     let width: CGFloat
+    let isRemoveDisabled: Bool
     let onOpen: () -> Void
     let onRemove: () -> Void
 
-    private var kindLabel: String {
-        if shot.hasBoth { return "RAW+JPEG" }
-        return shot.raw != nil ? "RAW" : "JPEG"
-    }
-
     var body: some View {
+        let thumbnailFile = shot.thumbnailFile(preferring: model.thumbnailFormat)
         VStack(alignment: .leading, spacing: 5) {
             ZStack(alignment: .topTrailing) {
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .aspectRatio(3.0 / 2.0, contentMode: .fit)
-                        .overlay {
-                            if let file = shot.thumbnailFile(preferring: model.thumbnailFormat) {
-                                ThumbnailView(file: file)
-                            } else {
-                                Rectangle()
-                                    .fill(.quaternary)
-                            }
-                        }
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                    Text(kindLabel)
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(.black.opacity(0.6), in: Capsule())
-                        .foregroundStyle(.white)
-                        .padding(6)
-                }
+                ShotThumbnailView(
+                    shot: shot,
+                    thumbnailFormat: model.thumbnailFormat,
+                    width: width
+                )
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) {
                     onOpen()
@@ -342,16 +237,8 @@ private struct SelectedPhotoCell: View {
                     onOpen()
                 }
 
-                Button(action: onRemove) {
-                    Image(systemName: "heart.fill")
-                        .foregroundStyle(.red)
-                        .padding(6)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Remove from selection")
-                .accessibilityLabel("Remove \(shot.baseName) from selection")
-                .padding(6)
+                PickButton(isPicked: true, title: "Remove from selection", action: onRemove)
+                    .disabled(isRemoveDisabled)
             }
 
             Text(shot.baseName)
@@ -373,7 +260,7 @@ private struct SelectedPhotoCell: View {
             .font(.caption2)
             .foregroundStyle(.secondary)
 
-            if let path = shot.thumbnailFile(preferring: model.thumbnailFormat)?.url.path {
+            if let path = thumbnailFile?.url.path {
                 Text(path)
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
@@ -386,7 +273,7 @@ private struct SelectedPhotoCell: View {
             // Always show JPEG and RAW rows so cards with single-format
             // shots keep the same height and aligned details.
             VStack(alignment: .leading, spacing: 2) {
-                ForEach([PhotoFile.Kind.jpeg, .raw], id: \.self) { kind in
+                ForEach(PhotoFile.Kind.allCases, id: \.self) { kind in
                     HStack(spacing: 4) {
                         Text(kind.displayName)
                             .font(.caption2.weight(.semibold))
@@ -416,14 +303,10 @@ private struct SelectedPhotoCell: View {
                 onOpen()
             }
             Divider()
-            Button("Show in Finder") {
-                PhotoFileActions.showInFinder(shot.files)
-            }
-            Button(shot.hasBoth ? "Copy File Paths" : "Copy File Path") {
-                PhotoFileActions.copyPaths(shot.files)
-            }
+            shotFileMenuItems(for: shot)
             Divider()
             Button("Remove from selection", role: .destructive, action: onRemove)
+                .disabled(isRemoveDisabled)
         }
     }
 }

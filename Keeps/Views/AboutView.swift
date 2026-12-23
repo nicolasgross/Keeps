@@ -8,12 +8,7 @@ struct AboutView: View {
     }
 
     private var versionText: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "1.0"
-        if let build = info?["CFBundleVersion"] as? String, !build.isEmpty {
-            return "\(version) (\(build))"
-        }
-        return version
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
     }
 
     var body: some View {

@@ -5,19 +5,30 @@ import Observation
 /// per-shot import overrides, and the import workflow.
 @Observable
 final class GalleryModel {
+    /// Keys for persisted settings, shared between `init()` and property observers.
+    private enum DefaultsKey {
+        static let defaultImportMode = "defaultImportMode"
+        static let albumTitle = "albumTitle"
+        static let folderSources = "folderSources"
+        static let sortOrder = "sortOrder"
+        static let sortAscending = "sortAscending"
+        static let thumbnailSize = "thumbnailSize"
+        static let thumbnailFormat = "thumbnailFormat"
+    }
+
     // MARK: Settings
 
     /// Default import mode for new shots. Persisted across launches.
     var defaultImportMode: ImportMode = .both {
         didSet {
-            UserDefaults.standard.set(defaultImportMode.rawValue, forKey: "defaultImportMode")
+            UserDefaults.standard.set(defaultImportMode.rawValue, forKey: DefaultsKey.defaultImportMode)
         }
     }
 
     /// Destination album in Photos. Persisted across launches.
     var albumTitle: String = PhotoImporter.defaultAlbumTitle {
         didSet {
-            UserDefaults.standard.set(albumTitle, forKey: "albumTitle")
+            UserDefaults.standard.set(albumTitle, forKey: DefaultsKey.albumTitle)
         }
     }
 
@@ -31,14 +42,14 @@ final class GalleryModel {
     /// Gallery ordering, persisted across launches.
     var sortOrder: SortOrder = .name {
         didSet {
-            UserDefaults.standard.set(sortOrder.rawValue, forKey: "sortOrder")
+            UserDefaults.standard.set(sortOrder.rawValue, forKey: DefaultsKey.sortOrder)
         }
     }
 
     /// Sort direction, persisted across launches.
     var sortAscending: Bool = true {
         didSet {
-            UserDefaults.standard.set(sortAscending, forKey: "sortAscending")
+            UserDefaults.standard.set(sortAscending, forKey: DefaultsKey.sortAscending)
         }
     }
 
@@ -49,7 +60,7 @@ final class GalleryModel {
     /// Persisted across launches.
     var thumbnailSize: Double = 225 {
         didSet {
-            UserDefaults.standard.set(thumbnailSize, forKey: "thumbnailSize")
+            UserDefaults.standard.set(thumbnailSize, forKey: DefaultsKey.thumbnailSize)
         }
     }
 
@@ -57,7 +68,7 @@ final class GalleryModel {
     /// Persisted across launches; JPEG is the default.
     var thumbnailFormat: ThumbnailFormat = .jpeg {
         didSet {
-            UserDefaults.standard.set(thumbnailFormat.rawValue, forKey: "thumbnailFormat")
+            UserDefaults.standard.set(thumbnailFormat.rawValue, forKey: DefaultsKey.thumbnailFormat)
         }
     }
 
@@ -80,7 +91,14 @@ final class GalleryModel {
     var volumes: [URL] = []
     var selectedVolume: URL?
     /// Folders the user picked as alternative photo sources.
-    var folderSources: [URL] = []
+    var folderSources: [URL] = [] {
+        didSet {
+            UserDefaults.standard.set(
+                folderSources.map(\.path),
+                forKey: DefaultsKey.folderSources
+            )
+        }
+    }
     var shots: [Shot] = []
     var shotDates: [Shot.ID: Date] = [:]
     var isScanning = false
@@ -88,6 +106,7 @@ final class GalleryModel {
     /// Human-readable reason the selected card or folder could not be read.
     var scanError: String?
     private var scanTask: Task<Void, Never>?
+    private var datesTask: Task<Void, Never>?
 
     /// Every shot scanned this session, across all cards and folders,
     /// so selections from other locations stay available when switching.
@@ -121,25 +140,34 @@ final class GalleryModel {
     var lastImportSummary: String?
     private var importTask: Task<Void, Never>?
 
+    var isExporting = false
+    var exportCompleted = 0
+    var exportTotal = 0
+    var exportResult: PhotoExportResult?
+    private var exportTask: Task<Void, Never>?
+
+    /// True while an import or export is running.
+    var isTransferring: Bool { isImporting || isExporting }
+
     init() {
-        if let stored = UserDefaults.standard.string(forKey: "defaultImportMode"),
+        if let stored = UserDefaults.standard.string(forKey: DefaultsKey.defaultImportMode),
            let mode = ImportMode(rawValue: stored) {
             defaultImportMode = mode
         }
-        if let storedAlbum = UserDefaults.standard.string(forKey: "albumTitle") {
+        if let storedAlbum = UserDefaults.standard.string(forKey: DefaultsKey.albumTitle) {
             albumTitle = storedAlbum
         }
-        let paths = UserDefaults.standard.stringArray(forKey: "folderSources") ?? []
+        let paths = UserDefaults.standard.stringArray(forKey: DefaultsKey.folderSources) ?? []
         folderSources = paths.map { URL(fileURLWithPath: $0) }
-        if let stored = UserDefaults.standard.string(forKey: "sortOrder"),
+        if let stored = UserDefaults.standard.string(forKey: DefaultsKey.sortOrder),
            let order = SortOrder(rawValue: stored) {
             sortOrder = order
         }
-        sortAscending = UserDefaults.standard.object(forKey: "sortAscending") as? Bool ?? true
-        let storedSize = UserDefaults.standard.object(forKey: "thumbnailSize") as? Double ?? 225
+        sortAscending = UserDefaults.standard.object(forKey: DefaultsKey.sortAscending) as? Bool ?? true
+        let storedSize = UserDefaults.standard.object(forKey: DefaultsKey.thumbnailSize) as? Double ?? 225
         thumbnailSize = min(max(storedSize, Self.thumbnailSizeRange.lowerBound),
                             Self.thumbnailSizeRange.upperBound)
-        if let storedFormat = UserDefaults.standard.string(forKey: "thumbnailFormat"),
+        if let storedFormat = UserDefaults.standard.string(forKey: DefaultsKey.thumbnailFormat),
            let format = ThumbnailFormat(rawValue: storedFormat) {
             thumbnailFormat = format
         }
@@ -171,10 +199,9 @@ final class GalleryModel {
 
     // MARK: Folder sources
 
-    func addFolderSource(_ url: URL) {
+    private func addFolderSource(_ url: URL) {
         guard !folderSources.contains(url) else { return }
         folderSources.append(url)
-        UserDefaults.standard.set(folderSources.map { $0.path }, forKey: "folderSources")
     }
 
     /// Adds one or more chosen folders and selects the first one.
@@ -196,7 +223,6 @@ final class GalleryModel {
 
     func removeFolderSource(_ url: URL) {
         folderSources.removeAll { $0 == url }
-        UserDefaults.standard.set(folderSources.map { $0.path }, forKey: "folderSources")
         removePicks(from: [url])
         if selectedVolume == url {
             selectVolume(nil)
@@ -265,6 +291,8 @@ final class GalleryModel {
         // the user can curate across several cards and folders before importing.
         scanTask?.cancel()
         scanTask = nil
+        datesTask?.cancel()
+        datesTask = nil
         isRefreshing = false
         guard let volume else {
             isScanning = false
@@ -318,8 +346,10 @@ final class GalleryModel {
                 knownShots[shot.id] = shot
             }
             reconcileSource(volume, with: grouped)
-            loadDates(for: grouped)
+            loadDates(for: grouped, source: volume)
         case .failure(let message):
+            datesTask?.cancel()
+            datesTask = nil
             scanError = message
             shots = []
         }
@@ -353,9 +383,11 @@ final class GalleryModel {
         }
     }
 
-    /// Fetches capture dates for all shots in the background.
-    private func loadDates(for shots: [Shot]) {
-        Task { [weak self] in
+    /// Fetches capture dates for all shots in the background. A newer scan or
+    /// source switch cancels the previous batch so stale dates are not written.
+    private func loadDates(for shots: [Shot], source: URL) {
+        datesTask?.cancel()
+        datesTask = Task { [weak self] in
             await withTaskGroup(of: (Shot.ID, Date?).self) { group in
                 for shot in shots {
                     guard let file = shot.thumbnailFile else { continue }
@@ -364,7 +396,10 @@ final class GalleryModel {
                     }
                 }
                 for await (id, date) in group {
-                    guard let self, let date else { continue }
+                    guard !Task.isCancelled,
+                          let self,
+                          let date,
+                          self.selectedVolume == source else { continue }
                     self.shotDates[id] = date
                 }
             }
@@ -547,18 +582,18 @@ final class GalleryModel {
         }
     }
 
-    /// Files to import: every file of a picked shot (from any location)
-    /// whose kind matches the shot's effective import mode.
-    var filesToImport: [PhotoFile] {
-        pickedShotList.flatMap { shot -> [PhotoFile] in
+    /// Files to import for the given shots: every file whose kind matches
+    /// the shot's effective import mode.
+    func filesToImport(from shots: [Shot]) -> [PhotoFile] {
+        shots.flatMap { shot -> [PhotoFile] in
             let mode = effectiveMode(for: shot)
             return shot.files.filter { mode.wants($0.kind) }
         }
     }
 
-    /// Total size of the files that will be imported, in bytes.
-    var totalImportSize: Int64 {
-        filesToImport.compactMap(\.fileSize).reduce(0, +)
+    /// Files to import for every picked shot across all locations.
+    var filesToImport: [PhotoFile] {
+        filesToImport(from: pickedShotList)
     }
 
     var pickedCount: Int {
@@ -572,9 +607,9 @@ final class GalleryModel {
     // MARK: Notices
 
     /// Shows a brief, non-modal status toast that clears itself automatically.
-    func showStatusNotice(_ message: String, systemImage: String = "checkmark.circle.fill") {
+    func showStatusNotice(_ message: String, kind: StatusNotice.Kind = .success) {
         statusNoticeTask?.cancel()
-        let notice = StatusNotice(message: message, systemImage: systemImage)
+        let notice = StatusNotice(message: message, kind: kind)
         statusNotice = notice
         statusNoticeTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
@@ -585,16 +620,10 @@ final class GalleryModel {
         }
     }
 
-    func dismissStatusNotice() {
-        statusNoticeTask?.cancel()
-        statusNoticeTask = nil
-        statusNotice = nil
-    }
-
     // MARK: Import
 
     func importSelected() {
-        guard !isImporting else { return }
+        guard !isTransferring else { return }
         let toImport = filesToImport
         guard !toImport.isEmpty else { return }
         let album = effectiveAlbumTitle
@@ -620,44 +649,11 @@ final class GalleryModel {
                     }
                 }
                 guard let self else { return }
-                self.isImporting = false
-                self.importTask = nil
-
-                if result.cancelled {
-                    if result.importedCount > 0 {
-                        let total = result.importedCount + result.rejectedCount
-                        self.lastImportSummary = "Import canceled after importing \(result.importedCount) of \(total) files to \(result.albumTitle)."
-                        self.showStatusNotice(
-                            "Import canceled. Added \(result.importedCount) of \(total) files to “\(result.albumTitle)”.",
-                            systemImage: "xmark.circle.fill"
-                        )
-                    } else {
-                        self.lastImportSummary = "Import canceled."
-                        self.showStatusNotice("Import canceled.", systemImage: "xmark.circle.fill")
-                    }
-                    return
-                }
-
-                if result.hasIssues {
-                    self.importResult = result
-                    self.lastImportSummary = "Imported \(result.importedCount) of \(toImport.count) files to \(result.albumTitle) (\(result.rejectedCount) rejected)."
-                } else {
-                    self.importResult = nil
-                    self.lastImportSummary = "Imported \(result.importedCount) files to \(result.albumTitle)."
-                    let fileWord = result.importedCount == 1 ? "file" : "files"
-                    self.showStatusNotice(
-                        "Successfully imported \(result.importedCount) \(fileWord) to “\(result.albumTitle)” in Photos."
-                    )
-                }
+                self.finishImport(with: result, requestedCount: toImport.count)
             } catch is CancellationError {
-                self?.isImporting = false
-                self?.importTask = nil
-                self?.lastImportSummary = "Import canceled."
-                self?.showStatusNotice("Import canceled.", systemImage: "xmark.circle.fill")
+                self?.finishCancelledImport()
             } catch {
-                self?.isImporting = false
-                self?.importTask = nil
-                self?.importError = error.localizedDescription
+                self?.finishFailedImport(error)
             }
         }
     }
@@ -665,5 +661,110 @@ final class GalleryModel {
     /// Cancels an in-progress import before the next file is added.
     func cancelImport() {
         importTask?.cancel()
+    }
+
+    private func finishImport(with result: PhotoImportResult, requestedCount: Int) {
+        isImporting = false
+        importTask = nil
+
+        if result.cancelled {
+            handleCancelledImport(result)
+            return
+        }
+
+        if result.hasIssues {
+            importResult = result
+            lastImportSummary = "Imported \(result.importedCount) of \(requestedCount) files to \(result.albumTitle) (\(result.rejectedCount) rejected)."
+        } else {
+            importResult = nil
+            lastImportSummary = "Imported \(result.importedCount) files to \(result.albumTitle)."
+            let fileWord = result.importedCount == 1 ? "file" : "files"
+            showStatusNotice(
+                "Successfully imported \(result.importedCount) \(fileWord) to “\(result.albumTitle)” in Photos."
+            )
+        }
+    }
+
+    private func finishCancelledImport() {
+        isImporting = false
+        importTask = nil
+        handleCancelledImport(nil)
+    }
+
+    private func finishFailedImport(_ error: Error) {
+        isImporting = false
+        importTask = nil
+        importError = error.localizedDescription
+    }
+
+    private func handleCancelledImport(_ result: PhotoImportResult?) {
+        if let result, result.importedCount > 0 {
+            let total = result.importedCount + result.rejectedCount
+            lastImportSummary = "Import canceled after importing \(result.importedCount) of \(total) files to \(result.albumTitle)."
+            showStatusNotice(
+                "Import canceled. Added \(result.importedCount) of \(total) files to “\(result.albumTitle)”.",
+                kind: .cancellation
+            )
+        } else {
+            lastImportSummary = "Import canceled."
+            showStatusNotice("Import canceled.", kind: .cancellation)
+        }
+    }
+
+    // MARK: Export
+
+    /// Copies the files of all picked shots into `directory`.
+    func exportSelected(to directory: URL) {
+        guard !isTransferring else { return }
+        let files = filesToImport
+        guard !files.isEmpty else { return }
+
+        isExporting = true
+        exportCompleted = 0
+        exportTotal = files.count
+        exportResult = nil
+
+        exportTask = Task { [weak self] in
+            let result = await PhotoFileActions.export(files, to: directory) { completed, total in
+                Task { @MainActor in
+                    self?.exportCompleted = completed
+                    self?.exportTotal = total
+                }
+            }
+            guard let self else { return }
+            self.finishExport(with: result)
+        }
+    }
+
+    /// Cancels an in-progress export before the next file is copied.
+    func cancelExport() {
+        exportTask?.cancel()
+    }
+
+    private func finishExport(with result: PhotoExportResult) {
+        isExporting = false
+        exportTask = nil
+
+        if result.cancelled {
+            if result.exportedCount > 0 {
+                let total = result.exportedCount + result.failedCount
+                showStatusNotice(
+                    "Export canceled. Copied \(result.exportedCount) of \(total) files to “\(result.destination.lastPathComponent)”.",
+                    kind: .cancellation
+                )
+            } else {
+                showStatusNotice("Export canceled.", kind: .cancellation)
+            }
+            return
+        }
+
+        if result.failedCount > 0 {
+            exportResult = result
+        } else {
+            let fileWord = result.exportedCount == 1 ? "file" : "files"
+            showStatusNotice(
+                "Exported \(result.exportedCount) \(fileWord) to “\(result.destination.lastPathComponent)”."
+            )
+        }
     }
 }

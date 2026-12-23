@@ -6,12 +6,12 @@ struct StatusToastView: View {
     let notice: StatusNotice
 
     private var iconColor: Color {
-        notice.systemImage == "checkmark.circle.fill" ? .green : .secondary
+        notice.kind == .success ? .green : .secondary
     }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: notice.systemImage)
+            Image(systemName: notice.kind.systemImage)
                 .foregroundStyle(iconColor)
                 .accessibilityHidden(true)
             Text(notice.message)

@@ -45,7 +45,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.showsHelp) {
             KeepsHelpView()
         }
-        .alert(importAlertTitle, isPresented: Binding(
+        .alert(importReport.title, isPresented: Binding(
             get: { model.importError != nil || model.importResult != nil },
             set: { isPresented in
                 if !isPresented {
@@ -56,7 +56,7 @@ struct ContentView: View {
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(importAlertMessage)
+            Text(importReport.message)
         }
         .onAppear {
             model.startMonitoring()
@@ -229,41 +229,11 @@ struct ContentView: View {
 
     // MARK: Import report
 
-    private var importAlertTitle: String {
-        if model.importError != nil {
-            return "Import Failed"
-        }
-        if let result = model.importResult {
-            return result.importedCount == 0
-                ? "No Photos Imported"
-                : "Import Completed with Issues"
-        }
-        return ""
-    }
-
-    private var importAlertMessage: String {
-        if let error = model.importError {
-            return error
-        }
-        guard let result = model.importResult else { return "" }
-        let total = result.importedCount + result.rejectedCount
-        var lines: [String] = []
-        if result.importedCount > 0 {
-            lines.append("Imported \(result.importedCount) of \(total) files to “\(result.albumTitle)”.")
-        } else {
-            lines.append("None of the \(result.rejectedCount) files could be imported to “\(result.albumTitle)”.")
-        }
-        if !result.importedFiles.isEmpty {
-            lines.append("")
-            lines.append("Imported:")
-            lines.append(contentsOf: result.importedFiles.map { "• \($0)" })
-        }
-        if !result.rejectedFiles.isEmpty {
-            lines.append("")
-            lines.append("Rejected:")
-            lines.append(contentsOf: result.rejectedFiles.map { "• \($0)" })
-        }
-        return lines.joined(separator: "\n")
+    private var importReport: TransferReport {
+        TransferReportFormatter.importReport(
+            error: model.importError,
+            result: model.importResult
+        )
     }
 
     // MARK: Refresh

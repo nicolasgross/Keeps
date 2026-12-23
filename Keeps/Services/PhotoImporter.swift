@@ -1,5 +1,4 @@
 import Photos
-import AppKit
 
 /// Result of importing a batch of files into Photos.
 struct PhotoImportResult: Sendable {

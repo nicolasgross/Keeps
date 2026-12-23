@@ -87,7 +87,7 @@ struct KeepsCommands: Commands {
                 model.importSelected()
             }
             .keyboardShortcut("i", modifiers: .command)
-            .disabled(model.filesToImport.isEmpty || model.isImporting)
+            .disabled(model.filesToImport.isEmpty || model.isTransferring)
         }
 
         CommandGroup(after: .toolbar) {
