@@ -33,3 +33,7 @@ macOS 15 or later
 ## Build
 
 Open `Keeps.xcodeproj` in Xcode 27 or later, choose your team under Signing & Capabilities, and run.
+
+## License
+
+Copyright © 2026 Nicolas Gross. Licensed under the [GNU General Public License v3.0](LICENSE).
