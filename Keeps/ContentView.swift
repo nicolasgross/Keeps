@@ -31,6 +31,9 @@ struct ContentView: View {
                 .navigationSubtitle(detailSubtitle)
         }
         .titlebarHidden(model.openShotID != nil, animated: !reduceMotion)
+        // The toolbar's background is not part of the title bar. macOS would
+        // draw it over the photo when the grid behind the viewer gets empty.
+        .toolbarBackgroundVisibility(model.openShotID == nil ? .automatic : .hidden, for: .windowToolbar)
         .frame(minWidth: 750, minHeight: 300)
         .overlay(alignment: .top) {
             if let notice = model.statusNotice {
