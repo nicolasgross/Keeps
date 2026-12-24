@@ -1131,6 +1131,11 @@ final class GalleryModel {
         pickedShots.count
     }
 
+    /// Number of picks from one card or folder.
+    func pickedCount(in source: URL) -> Int {
+        pickedShots.count { $0.source == source }
+    }
+
     func clearPicks() {
         changePicks(adding: [], removing: pickedShots, actionName: "Clear Keeps")
     }

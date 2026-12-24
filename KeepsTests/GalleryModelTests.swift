@@ -321,6 +321,26 @@ struct GalleryModelTests {
         #expect(model.sortedShots.map(\.baseName) == ["D", "C", "B", "A"])
     }
 
+    @Test func picksAreCountedPerSource() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let card = URL(fileURLWithPath: "/Volumes/CARD")
+        let folder = URL(fileURLWithPath: "/Photos/Iceland")
+        let shots = [
+            TestSupport.makeShot(baseName: "A", source: card),
+            TestSupport.makeShot(baseName: "B", source: card),
+            TestSupport.makeShot(baseName: "A", source: folder),
+        ]
+        for shot in shots { model.togglePick(shot) }
+        #expect(model.pickedCount(in: card) == 2)
+        #expect(model.pickedCount(in: folder) == 1)
+
+        model.togglePick(shots[2])
+        #expect(model.pickedCount(in: card) == 2)
+        #expect(model.pickedCount(in: folder) == 0)
+    }
+
     @Test func mediaFilterPrunesTheSelectionButKeepsThePicks() async throws {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

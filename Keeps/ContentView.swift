@@ -171,18 +171,11 @@ struct ContentView: View {
     private var sidebar: some View {
         List(selection: sidebarSelection) {
             Section {
-                HStack {
-                    Label(
-                        "Keeps",
-                        systemImage: model.pickedCount > 0 ? "heart.fill" : "heart"
-                    )
-                    Spacer()
-                    if model.pickedCount > 0 {
-                        Text("\(model.pickedCount)")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                Label(
+                    "Keeps",
+                    systemImage: model.pickedCount > 0 ? "heart.fill" : "heart"
+                )
+                .badge(model.pickedCount)
                 .tag(SidebarSelection.selectedPhotos)
             }
 
@@ -193,6 +186,7 @@ struct ContentView: View {
                 }
                 ForEach(model.volumes, id: \.self) { volume in
                     Label(volume.lastPathComponent, systemImage: "sdcard")
+                        .badge(model.pickedCount(in: volume))
                         .tag(SidebarSelection.source(volume))
                         .contextMenu {
                             Button("Show in Finder") {
@@ -214,6 +208,7 @@ struct ContentView: View {
                         systemImage: isMissing ? "folder.badge.questionmark" : "folder"
                     )
                     .foregroundStyle(isMissing ? Color.secondary : Color.primary)
+                    .badge(model.pickedCount(in: folder))
                     .help(isMissing
                           ? "Folder not found at \(folder.path)"
                           : folder.path)
@@ -302,7 +297,7 @@ struct ContentView: View {
 
     /// Explains what ejecting a card does to the keeps taken from it.
     private func ejectMessage(for volume: URL) -> String {
-        let count = model.pickedShots.filter { $0.source == volume }.count
+        let count = model.pickedCount(in: volume)
         if count == 1 {
             return "1 Keep from this card leaves the list, because it can’t be imported without the card. It comes back when you insert the card again."
         }
