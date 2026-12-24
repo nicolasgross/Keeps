@@ -8,6 +8,7 @@ final class GalleryModel {
     /// Keys for persisted settings, shared between `init()` and property observers.
     private enum DefaultsKey {
         static let defaultImportMode = "defaultImportMode"
+        static let importsPairsSeparately = "importsPairsSeparately"
         static let albumTitle = "albumTitle"
         static let folderSources = "folderSources"
         static let sortOrder = "sortOrder"
@@ -25,6 +26,14 @@ final class GalleryModel {
     var defaultImportMode: ImportMode = .both {
         didSet {
             defaults.set(defaultImportMode.rawValue, forKey: DefaultsKey.defaultImportMode)
+        }
+    }
+
+    /// Whether RAW+JPEG goes into Photos as two photos instead of one.
+    /// Persisted across launches.
+    var importsPairsSeparately = true {
+        didSet {
+            defaults.set(importsPairsSeparately, forKey: DefaultsKey.importsPairsSeparately)
         }
     }
 
@@ -209,6 +218,7 @@ final class GalleryModel {
            let mode = ImportMode(rawValue: stored) {
             defaultImportMode = mode
         }
+        importsPairsSeparately = defaults.object(forKey: DefaultsKey.importsPairsSeparately) as? Bool ?? true
         if let storedAlbum = defaults.string(forKey: DefaultsKey.albumTitle) {
             albumTitle = storedAlbum
         }
@@ -1054,6 +1064,19 @@ final class GalleryModel {
         filesToImport(from: pickedShotList)
     }
 
+    /// Photos to create for the given shots: one per file to import, except
+    /// that a shot's RAW and JPEG form one unless they are imported separately.
+    func importItems(from shots: [Shot]) -> [PhotoImportItem] {
+        shots.flatMap { shot -> [PhotoImportItem] in
+            // At most one file per format, JPEG first.
+            let files = filesToImport(from: [shot])
+            if files.count > 1, !importsPairsSeparately {
+                return [PhotoImportItem(files: files)]
+            }
+            return files.map { PhotoImportItem(files: [$0]) }
+        }
+    }
+
     var pickedCount: Int {
         pickedShots.count
     }
@@ -1085,6 +1108,7 @@ final class GalleryModel {
         let toImport = filesToImport
         guard !toImport.isEmpty else { return }
         let album = effectiveAlbumTitle
+        let items = importItems(from: pickedShotList)
         // What each picked shot asked for, so finished picks can be removed afterwards.
         let requested = Dictionary(uniqueKeysWithValues: pickedShotList.map {
             ($0.id, filesToImport(from: [$0]))
@@ -1103,7 +1127,7 @@ final class GalleryModel {
         importTask = Task { [weak self] in
             do {
                 let result = try await PhotoImporter.importFiles(
-                    toImport,
+                    items,
                     albumTitle: album
                 ) { completed, total, phase in
                     Task { @MainActor in

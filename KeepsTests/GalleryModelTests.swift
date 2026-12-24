@@ -13,6 +13,7 @@ struct GalleryModelTests {
 
         let model = GalleryModel(defaults: defaults)
         #expect(model.defaultImportMode == .both)
+        #expect(model.importsPairsSeparately)
         #expect(model.albumTitle == "Keeps")
         #expect(model.sortOrder == .name)
         #expect(model.sortAscending)
@@ -22,6 +23,7 @@ struct GalleryModelTests {
 
         let folder = URL(fileURLWithPath: "/tmp/Some Folder", isDirectory: true)
         model.defaultImportMode = .rawOnly
+        model.importsPairsSeparately = false
         model.albumTitle = "Trips"
         model.sortOrder = .date
         model.sortAscending = false
@@ -31,6 +33,7 @@ struct GalleryModelTests {
 
         let reloaded = GalleryModel(defaults: defaults)
         #expect(reloaded.defaultImportMode == .rawOnly)
+        #expect(!reloaded.importsPairsSeparately)
         #expect(reloaded.albumTitle == "Trips")
         #expect(reloaded.sortOrder == .date)
         #expect(!reloaded.sortAscending)
@@ -305,6 +308,28 @@ struct GalleryModelTests {
             "B.JPG", "B.CR3", "A.JPG", "C.CR3", "D.JPG",
         ])
         #expect(model.filesToImport(from: []).isEmpty)
+    }
+
+    @Test func importItemsPairRawAndJPEGUnlessSetToSeparate() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let both = TestSupport.makeShot(baseName: "B", hasJPEG: true, hasRAW: true)
+        let jpegOnly = TestSupport.makeShot(baseName: "A", hasJPEG: true, hasRAW: false)
+        let rawOnly = TestSupport.makeShot(baseName: "C", hasJPEG: false, hasRAW: true)
+        let jpegChosen = TestSupport.makeShot(baseName: "D", hasJPEG: true, hasRAW: true)
+        let rawChosen = TestSupport.makeShot(baseName: "E", hasJPEG: true, hasRAW: true)
+        model.setModeOverride(.jpegOnly, for: jpegChosen)
+        model.setModeOverride(.rawOnly, for: rawChosen)
+        let shots = [both, jpegOnly, rawOnly, jpegChosen, rawChosen]
+
+        func names() -> [[String]] {
+            model.importItems(from: shots).map { $0.files.map(\.url.lastPathComponent) }
+        }
+        #expect(names() == [["B.JPG"], ["B.CR3"], ["A.JPG"], ["C.CR3"], ["D.JPG"], ["E.CR3"]])
+
+        model.importsPairsSeparately = false
+        #expect(names() == [["B.JPG", "B.CR3"], ["A.JPG"], ["C.CR3"], ["D.JPG"], ["E.CR3"]])
     }
 
     // MARK: Picks

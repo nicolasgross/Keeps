@@ -20,6 +20,12 @@ struct PhotoImportResult: Sendable {
     var hasIssues: Bool { !rejectedFiles.isEmpty || albumError != nil }
 }
 
+/// One photo to create in the library.
+nonisolated struct PhotoImportItem: Sendable {
+    /// A single file, or a RAW+JPEG pair with the JPEG first.
+    let files: [PhotoFile]
+}
+
 /// Stages of a Photos import, reported to the UI for progress feedback.
 nonisolated enum PhotoImportPhase: Sendable {
     /// Files are being added to the library in small batches.
@@ -51,9 +57,9 @@ nonisolated enum PhotoImporterError: LocalizedError {
 nonisolated protocol PhotoImportLibrary: Sendable {
     /// Throws when an album with this title exists but cannot be added to.
     func checkAlbum(titled title: String) throws
-    /// Adds the files in one all-or-nothing transaction. Returns one entry per
-    /// file: the new asset's identifier, or nil if Photos can't use the file.
-    func addAssets(at urls: [URL]) async throws -> [String?]
+    /// Adds the items in one all-or-nothing transaction. Returns one entry per
+    /// item: the new asset's identifier, or nil if Photos can't use a file of it.
+    func addAssets(at items: [PhotoImportItem]) async throws -> [String?]
     /// Adds assets to the titled album, creating it when there is none.
     func addAssets(_ identifiers: [String], toAlbumTitled title: String) async throws
 }
@@ -61,13 +67,13 @@ nonisolated protocol PhotoImportLibrary: Sendable {
 nonisolated enum PhotoImporter {
     static let defaultAlbumTitle = "Keeps"
 
-    /// Files per Photos transaction. Small enough that cancelling is quick
+    /// Items per Photos transaction. Small enough that cancelling is quick
     /// and that a rejected batch is cheap to retry file by file.
     static let batchSize = 10
 
-    /// Asks for Photos access, then imports the files into `albumTitle`.
+    /// Asks for Photos access, then imports the items into `albumTitle`.
     static func importFiles(
-        _ files: [PhotoFile],
+        _ items: [PhotoImportItem],
         albumTitle: String,
         progress: (@Sendable (Int, Int, PhotoImportPhase) -> Void)? = nil
     ) async throws -> PhotoImportResult {
@@ -79,19 +85,20 @@ nonisolated enum PhotoImporter {
             throw PhotoImporterError.libraryNotAvailable
         }
         return try await importFiles(
-            files,
+            items,
             albumTitle: albumTitle,
             into: SystemPhotoLibrary(),
             progress: progress
         )
     }
 
-    /// Imports the given files into `albumTitle`. Reports progress as
-    /// (completed, total, phase) and returns which files succeeded or were
-    /// rejected. Cancelling the calling task stops before the next batch;
-    /// files already imported are still added to the album.
+    /// Imports the given items into `albumTitle`. Reports progress as
+    /// (completed, total, phase), counting files, and returns which files
+    /// succeeded or were rejected. A pair Photos refuses is retried file by
+    /// file until one of them is added. Cancelling the calling task stops
+    /// before the next batch; files already imported are still added to the album.
     static func importFiles(
-        _ files: [PhotoFile],
+        _ items: [PhotoImportItem],
         albumTitle: String,
         into library: some PhotoImportLibrary,
         progress: (@Sendable (Int, Int, PhotoImportPhase) -> Void)? = nil
@@ -102,48 +109,94 @@ nonisolated enum PhotoImporter {
         // Check first, so an unusable album doesn't leave stray imports behind.
         try library.checkAlbum(titled: title)
 
+        let fileCount = items.reduce(0) { $0 + $1.files.count }
         var identifiers: [String] = []
         var importedFiles: [String] = []
         var importedURLs: Set<URL> = []
         var rejectedFiles: [String] = []
         var wasCancelled = false
 
-        func record(_ batch: [PhotoFile], _ results: [String?]) {
-            for (file, identifier) in zip(batch, results) {
-                let name = file.url.lastPathComponent
-                if let identifier {
-                    identifiers.append(identifier)
-                    importedFiles.append(name)
-                    importedURLs.insert(file.url)
-                } else {
-                    rejectedFiles.append(name)
-                }
-            }
-            progress?(importedFiles.count + rejectedFiles.count, files.count, .addingFiles)
+        func report(_ phase: PhotoImportPhase) {
+            progress?(importedFiles.count + rejectedFiles.count, fileCount, phase)
         }
 
-        importing: for start in stride(from: 0, to: files.count, by: batchSize) {
+        func accept(_ item: PhotoImportItem, as identifier: String) {
+            identifiers.append(identifier)
+            importedFiles += item.files.map(\.url.lastPathComponent)
+            importedURLs.formUnion(item.files.map(\.url))
+        }
+
+        func reject(_ file: PhotoFile, because error: Error?) {
+            let name = file.url.lastPathComponent
+            rejectedFiles.append(error.map { "\(name) — \($0.localizedDescription)" } ?? name)
+        }
+
+        // Records what a transaction said about one item.
+        func record(_ item: PhotoImportItem, _ identifier: String?, error: Error? = nil) async {
+            if let identifier {
+                accept(item, as: identifier)
+            } else if item.files.count == 1 {
+                reject(item.files[0], because: error)
+            } else {
+                await importSingly(item, pairError: error)
+            }
+        }
+
+        // Keeps the usable file of a refused pair: tries its files in order and
+        // stops at the first success, so nothing is added twice. Cancelling
+        // leaves the files not tried yet unattempted.
+        func importSingly(_ pair: PhotoImportItem, pairError: Error?) async {
+            var isImported = false
+            for file in pair.files {
+                if !isImported, Task.isCancelled {
+                    wasCancelled = true
+                    return
+                }
+                let single = PhotoImportItem(files: [file])
+                var identifier: String?
+                var failure = pairError
+                if !isImported {
+                    do {
+                        identifier = try await library.addAssets(at: [single]).first ?? nil
+                    } catch {
+                        failure = pairError ?? error
+                    }
+                }
+                if let identifier {
+                    accept(single, as: identifier)
+                    isImported = true
+                } else {
+                    reject(file, because: failure)
+                }
+            }
+        }
+
+        importing: for start in stride(from: 0, to: items.count, by: batchSize) {
             if Task.isCancelled {
                 wasCancelled = true
                 break
             }
-            let batch = Array(files[start..<min(start + batchSize, files.count)])
+            let batch = Array(items[start..<min(start + batchSize, items.count)])
             do {
-                record(batch, try await library.addAssets(at: batch.map(\.url)))
+                let results = try await library.addAssets(at: batch)
+                for (item, identifier) in zip(batch, results) {
+                    await record(item, identifier)
+                }
+                report(.addingFiles)
             } catch {
                 // One bad file fails its whole transaction, so nothing from this
                 // batch was added. Retry singly to find it and keep the rest.
-                for file in batch {
+                for item in batch {
                     if Task.isCancelled {
                         wasCancelled = true
                         break importing
                     }
                     do {
-                        record([file], try await library.addAssets(at: [file.url]))
+                        await record(item, try await library.addAssets(at: [item]).first ?? nil)
                     } catch {
-                        rejectedFiles.append("\(file.url.lastPathComponent) — \(error.localizedDescription)")
-                        progress?(importedFiles.count + rejectedFiles.count, files.count, .addingFiles)
+                        await record(item, nil, error: error)
                     }
+                    report(.addingFiles)
                 }
             }
         }
@@ -152,7 +205,7 @@ nonisolated enum PhotoImporter {
         // early creates no empty album.
         var albumError: String?
         if !identifiers.isEmpty {
-            progress?(importedFiles.count + rejectedFiles.count, files.count, .savingToLibrary)
+            report(.savingToLibrary)
             do {
                 try await library.addAssets(identifiers, toAlbumTitled: title)
             } catch {
@@ -166,7 +219,7 @@ nonisolated enum PhotoImporter {
             rejectedFiles: rejectedFiles,
             cancelled: wasCancelled,
             albumError: albumError,
-            skippedCount: files.count - importedFiles.count - rejectedFiles.count,
+            skippedCount: fileCount - importedFiles.count - rejectedFiles.count,
             importedURLs: importedURLs
         )
     }
@@ -194,13 +247,23 @@ nonisolated private struct SystemPhotoLibrary: PhotoImportLibrary {
         _ = try album(titled: title)
     }
 
-    func addAssets(at urls: [URL]) async throws -> [String?] {
+    func addAssets(at items: [PhotoImportItem]) async throws -> [String?] {
         var identifiers: [String?] = []
         try await PHPhotoLibrary.shared().performChanges {
-            identifiers = urls.map { url in
-                guard FileManager.default.isReadableFile(atPath: url.path) else { return nil }
-                return PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url)?
-                    .placeholderForCreatedAsset?.localIdentifier
+            identifiers = items.map { item in
+                let urls = item.files.map(\.url)
+                guard urls.allSatisfy({ FileManager.default.isReadableFile(atPath: $0.path) }) else { return nil }
+                let request: PHAssetChangeRequest?
+                if urls.count == 1 {
+                    request = .creationRequestForAssetFromImage(atFileURL: urls[0])
+                } else {
+                    // Resources are copied by default, so the card keeps its files.
+                    let pair = PHAssetCreationRequest.forAsset()
+                    pair.addResource(with: .photo, fileURL: urls[0], options: nil)
+                    pair.addResource(with: .alternatePhoto, fileURL: urls[1], options: nil)
+                    request = pair
+                }
+                return request?.placeholderForCreatedAsset?.localIdentifier
             }
         }
         return identifiers
