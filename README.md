@@ -30,15 +30,27 @@ Keyboard shortcuts are listed under Help > Keeps Help.
 
 Requires macOS 15 or later.
 
-1. Download the DMG from the [latest release](https://github.com/nicolasgross/Keeps/releases/latest), open it and drag Keeps to Applications.
-2. Open Keeps. macOS blocks it the first time, because the app is not notarized by Apple. Click Done.
-3. Go to System Settings > Privacy & Security, scroll down and click Open Anyway next to the message about Keeps.
+Install it with [Homebrew](https://brew.sh):
+
+```bash
+brew tap nicolasgross/keeps https://github.com/nicolasgross/Keeps
+brew install --cask nicolasgross/keeps/keeps
+```
+
+Or download the DMG from the [latest release](https://github.com/nicolasgross/Keeps/releases/latest), open it and drag Keeps to Applications.
+
+### First launch
+
+macOS blocks Keeps the first time, because the app is not notarized by Apple:
+
+1. Open Keeps and click Done in the message.
+2. Go to System Settings > Privacy & Security, scroll down and click Open Anyway next to the message about Keeps.
 
 ## Build
 
 Open `Keeps.xcodeproj` in Xcode 27 or later, choose your team under Signing & Capabilities, and run.
 
-To create a DMG, run `scripts/make-dmg.sh`.
+To create a DMG, run `scripts/make-dmg.sh`. It also updates the Homebrew cask, so commit `Casks/keeps.rb` and attach that same DMG to the GitHub release, tagged `v<version>`.
 
 ## License
 
