@@ -1,9 +1,10 @@
 import AppKit
+import AVFoundation
 import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Generates and caches thumbnails and large previews for card photos.
+/// Generates and caches thumbnails and large previews for card photos and videos.
 /// Decoding happens off the main actor; results are cached in memory and
 /// on disk so re-opening or browsing a card is fast.
 nonisolated enum ThumbnailService {
@@ -215,10 +216,14 @@ nonisolated enum ThumbnailService {
                 return cached
             }
 
-            let loaded: NSImage? = await runInBackground(priority: Task.currentPriority) {
-                // Scrolled out of view while queued: don't decode at all.
-                guard !Task.isCancelled else { return nil }
-                return loadImage(file: file, kind: kind, cacheURL: cacheURL)
+            let loaded: NSImage? = if file.kind == .video {
+                await loadVideoImage(file: file, kind: kind, cacheURL: cacheURL)
+            } else {
+                await runInBackground(priority: Task.currentPriority) {
+                    // Scrolled out of view while queued: don't decode at all.
+                    guard !Task.isCancelled else { return nil }
+                    return loadImage(file: file, kind: kind, cacheURL: cacheURL)
+                }
             }
 
             if let loaded {
@@ -232,20 +237,49 @@ nonisolated enum ThumbnailService {
     /// writes the downsampled preview to disk. Runs off the main actor.
     private static func loadImage(file: PhotoFile, kind: CacheKind, cacheURL: URL) -> NSImage? {
         if let cached = decodeImage(at: cacheURL) {
-            return NSImage(
-                cgImage: cached,
-                size: NSSize(width: cached.width, height: cached.height)
-            )
+            return image(from: cached)
         }
 
         guard let decoded = decode(file: file, maxPixelSize: kind.maxPixelSize) else {
             return nil
         }
         writeJPEG(decoded, to: cacheURL)
-        return NSImage(
-            cgImage: decoded,
-            size: NSSize(width: decoded.width, height: decoded.height)
-        )
+        return image(from: decoded)
+    }
+
+    /// Like `loadImage`, with a frame from the start of a video as its picture.
+    /// Frames are decoded asynchronously, so no thread waits for them.
+    private static func loadVideoImage(file: PhotoFile, kind: CacheKind, cacheURL: URL) async -> NSImage? {
+        let cached = await runInBackground(priority: Task.currentPriority) {
+            decodeImage(at: cacheURL)
+        }
+        if let cached {
+            return image(from: cached)
+        }
+
+        guard !Task.isCancelled,
+              let frame = await videoFrame(at: file.url, maxPixelSize: kind.maxPixelSize) else {
+            return nil
+        }
+        await runInBackground(priority: Task.currentPriority) {
+            writeJPEG(frame, to: cacheURL)
+        }
+        return image(from: frame)
+    }
+
+    static func videoFrame(at url: URL, maxPixelSize: Int) async -> CGImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxPixelSize, height: maxPixelSize)
+        return await withTaskCancellationHandler {
+            try? await generator.image(at: .zero).image
+        } onCancel: {
+            generator.cancelAllCGImageGeneration()
+        }
+    }
+
+    private static func image(from cgImage: CGImage) -> NSImage {
+        NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
     }
 
     private static func decodeImage(at url: URL) -> CGImage? {
@@ -288,7 +322,7 @@ nonisolated enum ThumbnailService {
         }
     }
 
-    private static func decode(file: PhotoFile, maxPixelSize: Int) -> CGImage? {
+    static func decode(file: PhotoFile, maxPixelSize: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,

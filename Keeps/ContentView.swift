@@ -298,7 +298,7 @@ struct ContentView: View {
             ContentUnavailableView(
                 "Insert SD Card",
                 systemImage: "sdcard",
-                description: Text("Insert an SD card or add a folder of photos.\nYour photos will appear here, ready to keep and import.")
+                description: Text("Insert an SD card or add a folder.\nYour photos and videos will appear here, ready to keep and import.")
             )
         } else if model.isScanning {
             VStack(spacing: 12) {
@@ -340,7 +340,7 @@ struct ContentView: View {
         return "Keeps"
     }
 
-    /// Window subtitle with the photo count, or the keep and location counts;
+    /// Window subtitle with the photo and video counts, or the keep and location counts;
     /// empty while scanning.
     private var detailSubtitle: String {
         if model.showingSelectedPhotos {
@@ -352,7 +352,7 @@ struct ContentView: View {
         guard model.selectedVolume != nil, !model.isScanning, model.scanError == nil else {
             return ""
         }
-        return model.shots.count == 1 ? "1 photo" : "\(model.shots.count) photos"
+        return model.shots.countSummary
     }
 
     // MARK: Transfer feedback

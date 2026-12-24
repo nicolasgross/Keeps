@@ -8,9 +8,9 @@ struct ModelsTests {
 
     @Test func importModeOrderAndNames() {
         #expect(ImportMode.allCases == [.jpegOnly, .rawOnly, .both])
-        #expect(ImportMode.jpegOnly.displayName == "JPEG")
+        #expect(ImportMode.jpegOnly.displayName == "JPEG or HEIF")
         #expect(ImportMode.rawOnly.displayName == "RAW")
-        #expect(ImportMode.both.displayName == "RAW+JPEG")
+        #expect(ImportMode.both.displayName == "RAW+JPEG/HEIF")
         #expect(ImportMode.allCases.map(\.id) == ["jpegOnly", "rawOnly", "both"])
     }
 
@@ -21,6 +21,7 @@ struct ModelsTests {
         #expect(ImportMode.rawOnly.wants(.raw))
         #expect(ImportMode.both.wants(.jpeg))
         #expect(ImportMode.both.wants(.raw))
+        #expect(ImportMode.allCases.allSatisfy { $0.wants(.video) })
     }
 
     // MARK: PhotoFile
@@ -54,7 +55,7 @@ struct ModelsTests {
     }
 
     @Test func photoFileKindsAndExtensions() {
-        #expect(PhotoFile.Kind.allCases == [.jpeg, .raw])
+        #expect(PhotoFile.Kind.allCases == [.jpeg, .raw, .video])
         #expect(PhotoFile.Kind.jpeg.displayName == "JPEG")
         #expect(PhotoFile.Kind.raw.displayName == "RAW")
 
@@ -149,7 +150,7 @@ struct ModelsTests {
         #expect(SortOrder.date.displayName == "Date")
 
         #expect(ThumbnailFormat.allCases == [.jpeg, .raw])
-        #expect(ThumbnailFormat.jpeg.displayName == "JPEG")
+        #expect(ThumbnailFormat.jpeg.displayName == "JPEG or HEIF")
         #expect(ThumbnailFormat.raw.displayName == "RAW")
     }
 
@@ -166,5 +167,71 @@ struct ModelsTests {
         #expect(files.formatSummary == "2 RAWs (\(Int64(7_000).formattedFileSize)) · 1 JPEG (\(Int64(1_000).formattedFileSize))")
         #expect(second.files.formatSummary == "1 RAW (\(Int64(5_000).formattedFileSize))")
         #expect([PhotoFile]().formatSummary == nil)
+    }
+
+    // MARK: HEIF & video
+
+    private func file(_ name: String) throws -> PhotoFile {
+        let url = URL(fileURLWithPath: "/Volumes/CARD/\(name)")
+        return PhotoFile(url: url, kind: try #require(PhotoFile.kind(forExtension: url.pathExtension)), fileSize: 1_000)
+    }
+
+    @Test func kindsByExtension() {
+        for ext in ["jpg", "JPEG", "heic", "HEIF", "Hif"] {
+            #expect(PhotoFile.kind(forExtension: ext) == .jpeg)
+        }
+        for ext in ["mov", "MP4", "m4v"] {
+            #expect(PhotoFile.kind(forExtension: ext) == .video)
+        }
+        #expect(PhotoFile.kind(forExtension: "CR3") == .raw)
+        #expect(PhotoFile.kind(forExtension: "png") == nil)
+    }
+
+    @Test func heifFilesAndShotsAreNamedHEIF() throws {
+        let heif = try file("A.HIF")
+        let jpeg = try file("B.JPG")
+        #expect(heif.formatName == "HEIF")
+        #expect(heif.formatDisplayName == "HEIF (.HIF)")
+
+        let source = URL(fileURLWithPath: "/Volumes/CARD")
+        let pair = Shot(source: source, baseName: "A", jpeg: heif, raw: try file("A.CR3"))
+        let single = Shot(source: source, baseName: "A", jpeg: heif, raw: nil)
+        #expect(pair.formatLabel == "RAW+HEIF")
+        #expect(single.formatLabel == "HEIF")
+        #expect(pair.fileSizeDetails?.contains("HEIF ") == true)
+        #expect(ImportMode.allCases.map { $0.displayName(for: [pair]) } == ["HEIF", "RAW", "RAW+HEIF"])
+
+        let other = Shot(source: source, baseName: "B", jpeg: jpeg, raw: nil)
+        #expect(ImportMode.jpegOnly.displayName(for: [pair, other]) == "JPEG or HEIF")
+        #expect(ImportMode.both.displayName(for: [pair, other]) == "RAW+JPEG/HEIF")
+    }
+
+    @Test func videoShot() {
+        let shot = TestSupport.makeVideoShot(baseName: "C0001")
+        #expect(shot.formatLabel == "VIDEO")
+        #expect(shot.files.map(\.kind) == [.video])
+        #expect(shot.thumbnailFile?.kind == .video)
+        #expect(shot.thumbnailFile(preferring: .raw)?.kind == .video)
+        #expect(shot.file(kind: .video) == shot.video)
+        #expect(shot.availableModes.isEmpty)
+        #expect(shot.id.variant == "C0001.MOV")
+        #expect(shot.fileSizeSummary == Int64(3_000).formattedFileSize)
+    }
+
+    @Test func formatSummaryListsHEIFAndVideos() throws {
+        let files = [try file("a.mov"), try file("b.mp4"), try file("c.heic"), try file("d.jpg"), try file("e.arw")]
+        let one = Int64(1_000).formattedFileSize
+        #expect(files.formatSummary
+            == "1 RAW (\(one)) · 1 JPEG (\(one)) · 1 HEIF (\(one)) · 2 videos (\(Int64(2_000).formattedFileSize))")
+    }
+
+    @Test func countSummaryNamesPhotosAndVideos() {
+        let photo = TestSupport.makeShot(baseName: "A")
+        let video = TestSupport.makeVideoShot(baseName: "B")
+        #expect([Shot]().countSummary == "0 photos")
+        #expect([photo].countSummary == "1 photo")
+        #expect([video].countSummary == "1 video")
+        #expect([photo, photo, video, video, video].countSummary == "2 photos, 3 videos")
+        #expect([video, video].countSummary == "2 videos")
     }
 }

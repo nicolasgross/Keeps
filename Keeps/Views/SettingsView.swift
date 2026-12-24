@@ -17,11 +17,11 @@ struct SettingsView: View {
                         Text(mode.displayName).tag(mode)
                     }
                 }
-                Toggle("Import RAW and JPEG as separate photos", isOn: $model.importsPairsSeparately)
+                Toggle("Import RAW and JPEG or HEIF as separate photos", isOn: $model.importsPairsSeparately)
             } header: {
                 Text("Import")
             } footer: {
-                Text("The import mode is used for every Keep unless you change it per photo in the viewer. Without separate import, RAW+JPEG becomes one photo with the JPEG shown first. Photos can’t delete just one of its two files later.")
+                Text("The import mode is used for every Keep unless you change it per photo in the viewer. Without separate import, RAW and JPEG or HEIF become one photo, with the JPEG or HEIF shown first. Photos can’t delete just one of its two files later.")
             }
 
             Section {
@@ -46,7 +46,7 @@ struct SettingsView: View {
             } header: {
                 Text("Thumbnails")
             } footer: {
-                Text("Which file to show in thumbnails when a photo has both JPEG and RAW. JPEG-only and RAW-only photos always use the available file.")
+                Text("Which file to show in thumbnails when a photo has both JPEG or HEIF and RAW. Otherwise, the available file is used.")
             }
 
             Section {

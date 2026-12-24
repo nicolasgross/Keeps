@@ -48,6 +48,34 @@ struct EmbeddedPreviewTests {
     }
 }
 
+/// Decodes directly, so nothing is written to the user's thumbnail cache.
+@Suite("HEIF and video decoding")
+struct MediaDecodingTests {
+    @Test func decodesHEICAndVideoFrames() async throws {
+        let root = try TestSupport.makeTemporaryDirectory("MediaDecoding")
+        defer { TestSupport.remove(root) }
+        let heic = root.appendingPathComponent("a.heic")
+        try TestSupport.writeHEIC(at: heic)
+        let video = root.appendingPathComponent("b.mov")
+        try await TestSupport.writeVideo(at: video, rotated: true)
+
+        let picture = ThumbnailService.decode(
+            file: PhotoFile(url: heic, kind: .jpeg, fileSize: nil), maxPixelSize: 32
+        )
+        #expect(picture?.width == 32)
+        let frame = try #require(await ThumbnailService.videoFrame(at: video, maxPixelSize: 480))
+        #expect(frame.width == 48)
+        #expect(frame.height == 64)
+    }
+
+    @Test func unreadableVideoHasNoFrame() async throws {
+        let root = try TestSupport.makeTemporaryDirectory("MediaUnreadable")
+        defer { TestSupport.remove(root) }
+        let video = try TestSupport.writeFile(at: root.appendingPathComponent("broken.mp4"))
+        #expect(await ThumbnailService.videoFrame(at: video, maxPixelSize: 480) == nil)
+    }
+}
+
 @Suite("Preview loader")
 struct PreviewLoaderTests {
     /// Waits until cancelled, or gives up and returns an image.

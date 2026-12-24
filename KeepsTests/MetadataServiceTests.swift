@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -118,6 +119,54 @@ struct MetadataServiceTests {
         #expect(metadata.latitude == -33.8688)
         #expect(metadata.longitude == 151.2093)
         #expect(metadata.altitude == -12.0)
+    }
+
+    private func videoFile(
+        in root: URL,
+        rotated: Bool = false,
+        metadata: [AVMetadataIdentifier: String] = [:]
+    ) async throws -> PhotoFile {
+        let url = root.appendingPathComponent("clip.mov")
+        try await TestSupport.writeVideo(at: url, rotated: rotated, metadata: metadata)
+        return PhotoFile(url: url, kind: .video, fileSize: nil)
+    }
+
+    @Test func readsVideoMetadata() async throws {
+        let root = try TestSupport.makeTemporaryDirectory("MetadataVideo")
+        defer { TestSupport.remove(root) }
+        let file = try await videoFile(in: root, rotated: true, metadata: [
+            .quickTimeMetadataCreationDate: "2024-05-06T07:08:09+0200",
+            .quickTimeMetadataMake: "TestMake",
+            .quickTimeMetadataModel: "TestModel",
+            .quickTimeMetadataLocationISO6709: "-33.8688+151.2093+012.000/",
+        ])
+
+        let metadata = await MetadataService.metadata(for: file)
+
+        #expect(metadata.duration == 1)
+        #expect(metadata.pixelWidth == 48)
+        #expect(metadata.pixelHeight == 64)
+        #expect(metadata.frameRate == 10)
+        #expect(metadata.codec == "H.264")
+        #expect(metadata.cameraMake == "TestMake")
+        #expect(metadata.cameraModel == "TestModel")
+        #expect(metadata.latitude == -33.8688)
+        #expect(metadata.longitude == 151.2093)
+        #expect(metadata.altitude == 12)
+        let expected = try Date("2024-05-06T05:08:09Z", strategy: .iso8601)
+        #expect(metadata.dateTaken == expected)
+        #expect(await MetadataService.captureDate(for: file) == expected)
+    }
+
+    @Test func videoWithOnlyAHeaderTimeUsesTheModificationDate() async throws {
+        let root = try TestSupport.makeTemporaryDirectory("MetadataVideoDate")
+        defer { TestSupport.remove(root) }
+        let file = try await videoFile(in: root)
+        let modified = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.url.path)
+
+        #expect(await MetadataService.metadata(for: file).dateTaken == nil)
+        #expect(await MetadataService.captureDate(for: file) == modified)
     }
 
     private func writeTestJPEG(

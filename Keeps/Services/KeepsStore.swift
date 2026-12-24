@@ -160,6 +160,7 @@ nonisolated struct KeepsStore {
                 baseName: savedShot.baseName,
                 jpeg: files.first { $0.kind == .jpeg },
                 raw: files.first { $0.kind == .raw },
+                video: files.first { $0.kind == .video },
                 variant: savedShot.variant
             )
             return (shot, savedShot.mode)

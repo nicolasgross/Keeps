@@ -97,16 +97,23 @@ enum KeepsMenuRules {
         min(max(size + delta, range.lowerBound), range.upperBound)
     }
 
-    /// Import modes every shot can use, in display order.
+    /// The shots import modes apply to: videos are always imported as they are.
+    static func photos(in shots: [Shot]) -> [Shot] {
+        shots.filter { $0.video == nil }
+    }
+
+    /// Import modes every photo can use, in display order.
     static func sharedImportModes(for shots: [Shot]) -> [ImportMode] {
+        let shots = photos(in: shots)
         guard !shots.isEmpty else { return [] }
         return ImportMode.allCases.filter { mode in
             shots.allSatisfy { $0.availableModes.contains(mode) }
         }
     }
 
-    /// The import mode every shot effectively uses, or nil when they differ or there are none.
+    /// The import mode every photo effectively uses, or nil when they differ or there are none.
     static func commonImportMode(for shots: [Shot], effectiveMode: (Shot) -> ImportMode) -> ImportMode? {
+        let shots = photos(in: shots)
         guard let first = shots.first else { return nil }
         let mode = effectiveMode(first)
         return shots.allSatisfy { effectiveMode($0) == mode } ? mode : nil
@@ -269,6 +276,27 @@ struct KeepsPhotoCommands: Commands {
         KeepsMenuRules.commonImportMode(for: model.commandShots) { model.effectiveMode(for: $0) }
     }
 
+    private var importFormatMenu: some View {
+        let photos = KeepsMenuRules.photos(in: model.commandShots)
+        let modes = KeepsMenuRules.sharedImportModes(for: photos)
+        return Menu("Import Format") {
+            ForEach(modes) { mode in
+                Button {
+                    for shot in photos {
+                        model.setModeOverride(mode, for: shot)
+                    }
+                } label: {
+                    if commonImportMode == mode {
+                        Label(mode.displayName(for: photos), systemImage: "checkmark")
+                    } else {
+                        Text(mode.displayName(for: photos))
+                    }
+                }
+            }
+        }
+        .disabled(modes.isEmpty)
+    }
+
     var body: some Commands {
         CommandMenu("Photo") {
             if isViewerOpen {
@@ -304,27 +332,17 @@ struct KeepsPhotoCommands: Commands {
 
             Divider()
 
-            Button("Show JPEG or RAW Version") {
+            Button("Show \(viewerShot?.jpeg?.formatName ?? "JPEG/HEIF") or RAW Version") {
                 model.sendViewerCommand(.toggleVariant)
             }
             .disabled(viewerShot?.hasBoth != true)
 
-            Menu("Import Format") {
-                ForEach(KeepsMenuRules.sharedImportModes(for: model.commandShots)) { mode in
-                    Button {
-                        for shot in model.commandShots {
-                            model.setModeOverride(mode, for: shot)
-                        }
-                    } label: {
-                        if commonImportMode == mode {
-                            Label(mode.displayName, systemImage: "checkmark")
-                        } else {
-                            Text(mode.displayName)
-                        }
-                    }
-                }
+            Button("Play or Pause Video") {
+                model.sendViewerCommand(.playPause)
             }
-            .disabled(model.commandShots.isEmpty)
+            .disabled(viewerShot?.video == nil)
+
+            importFormatMenu
 
             Divider()
 

@@ -20,9 +20,9 @@ struct PhotoImportResult: Sendable {
     var hasIssues: Bool { !rejectedFiles.isEmpty || albumError != nil }
 }
 
-/// One photo to create in the library.
+/// One photo or video to create in the library.
 nonisolated struct PhotoImportItem: Sendable {
-    /// A single file, or a RAW+JPEG pair with the JPEG first.
+    /// A single file, or a RAW+JPEG (or HEIF) pair with the JPEG or HEIF first.
     let files: [PhotoFile]
 }
 
@@ -34,7 +34,7 @@ nonisolated enum PhotoImportPhase: Sendable {
     case savingToLibrary
 }
 
-/// Imports selected photo files into the Photos library, into a dedicated
+/// Imports selected photo and video files into the Photos library, into a dedicated
 /// album so they are easy to find (and iCloud Photos syncs them from there).
 nonisolated enum PhotoImporterError: LocalizedError {
     case libraryNotAvailable
@@ -70,6 +70,31 @@ nonisolated enum PhotoImporter {
     /// Items per Photos transaction. Small enough that cancelling is quick
     /// and that a rejected batch is cheap to retry file by file.
     static let batchSize = 10
+
+    /// Splits the items into transactions, keeping their order. Videos can be
+    /// many GB, so each gets one of its own to keep progress and Cancel useful.
+    private static func batches(_ items: [PhotoImportItem]) -> [[PhotoImportItem]] {
+        var batches: [[PhotoImportItem]] = []
+        var photos: [PhotoImportItem] = []
+        func closePhotoBatch() {
+            guard !photos.isEmpty else { return }
+            batches.append(photos)
+            photos = []
+        }
+        for item in items {
+            if item.files.contains(where: { $0.kind == .video }) {
+                closePhotoBatch()
+                batches.append([item])
+            } else {
+                photos.append(item)
+                if photos.count == batchSize {
+                    closePhotoBatch()
+                }
+            }
+        }
+        closePhotoBatch()
+        return batches
+    }
 
     /// Asks for Photos access, then imports the items into `albumTitle`.
     static func importFiles(
@@ -171,12 +196,11 @@ nonisolated enum PhotoImporter {
             }
         }
 
-        importing: for start in stride(from: 0, to: items.count, by: batchSize) {
+        importing: for batch in batches(items) {
             if Task.isCancelled {
                 wasCancelled = true
                 break
             }
-            let batch = Array(items[start..<min(start + batchSize, items.count)])
             do {
                 let results = try await library.addAssets(at: batch)
                 for (item, identifier) in zip(batch, results) {
@@ -184,6 +208,12 @@ nonisolated enum PhotoImporter {
                 }
                 report(.addingFiles)
             } catch {
+                // An item that had a transaction to itself is not tried again.
+                if batch.count == 1 {
+                    await record(batch[0], nil, error: error)
+                    report(.addingFiles)
+                    continue
+                }
                 // One bad file fails its whole transaction, so nothing from this
                 // batch was added. Retry singly to find it and keep the rest.
                 for item in batch {
@@ -255,7 +285,9 @@ nonisolated private struct SystemPhotoLibrary: PhotoImportLibrary {
                 guard urls.allSatisfy({ FileManager.default.isReadableFile(atPath: $0.path) }) else { return nil }
                 let request: PHAssetChangeRequest?
                 if urls.count == 1 {
-                    request = .creationRequestForAssetFromImage(atFileURL: urls[0])
+                    request = item.files[0].kind == .video
+                        ? .creationRequestForAssetFromVideo(atFileURL: urls[0])
+                        : .creationRequestForAssetFromImage(atFileURL: urls[0])
                 } else {
                     // Resources are copied by default, so the card keeps its files.
                     let pair = PHAssetCreationRequest.forAsset()

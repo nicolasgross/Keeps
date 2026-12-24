@@ -42,6 +42,25 @@ struct CardScannerTests {
         #expect(kindsByBaseName["IMG_0003"] == [.raw])
     }
 
+    @Test func scansHEIFAndVideosButNotSonyHelperFolders() throws {
+        let root = try TestSupport.makeTemporaryDirectory("CardScannerVideo")
+        defer { TestSupport.remove(root) }
+        let wanted = [
+            "a.HEIC", "b.heif", "c.HIF", "d.MOV", "e.mp4", "f.M4V",
+            "PRIVATE/M4ROOT/CLIP/C0001.MP4", "SUB/g.mp4", "THMBNL/h.jpg", "M4ROOT/CLIP/SUB/i.mp4",
+        ]
+        let helpers = ["PRIVATE/M4ROOT/SUB/C0001S03.MP4", "PRIVATE/M4ROOT/THMBNL/C0001T01.JPG"]
+        for path in wanted + helpers {
+            try TestSupport.writeFile(at: root.appendingPathComponent(path))
+        }
+
+        let files = try CardScanner.scanPhotos(on: root).files
+
+        #expect(Set(files.map(\.url.lastPathComponent)) == Set(wanted.map { ($0 as NSString).lastPathComponent }))
+        #expect(files.first { $0.baseName == "c" }?.kind == .jpeg)
+        #expect(files.first { $0.baseName == "d" }?.kind == .video)
+    }
+
     @Test func unreadableSubfolderIsSkippedAndReported() throws {
         let root = try TestSupport.makeTemporaryDirectory("CardScannerUnreadable")
         let locked = root.appendingPathComponent("locked")

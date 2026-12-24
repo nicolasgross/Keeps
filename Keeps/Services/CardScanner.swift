@@ -19,14 +19,14 @@ nonisolated enum CardScannerError: LocalizedError {
     }
 }
 
-/// Photos found on a card or folder.
+/// Photos and videos found on a card or folder.
 nonisolated struct CardScanResult: Sendable {
     var files: [PhotoFile] = []
     /// Subfolders left out because the app has no permission to read them.
     var skippedFolders: [URL] = []
 }
 
-/// Finds removable volumes (SD cards) and scans them for photos.
+/// Finds removable volumes (SD cards) and scans them for photos and videos.
 /// The card is only ever read from — nothing is written back to it.
 nonisolated enum CardScanner {
     /// A volume that looks like a camera card (contains a DCIM folder).
@@ -69,20 +69,28 @@ nonisolated enum CardScanner {
             }
     }
 
-    /// The file at `url` with its size and date, or nil when it is not a photo.
+    /// The file at `url` with its size and date, or nil when it is neither a
+    /// photo nor a video.
     static func photoFile(at url: URL) -> PhotoFile? {
-        let ext = url.pathExtension.lowercased()
-        guard PhotoFile.photoExtensions.contains(ext) else { return nil }
+        guard let kind = PhotoFile.kind(forExtension: url.pathExtension) else { return nil }
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         return PhotoFile(
             url: url,
-            kind: PhotoFile.jpegExtensions.contains(ext) ? .jpeg : .raw,
+            kind: kind,
             fileSize: values?.fileSize.map { Int64($0) },
             modificationDate: values?.contentModificationDate
         )
     }
 
-    /// Recursively collects JPEG and RAW photo files on a volume, throwing
+    /// Sony keeps thumbnails and low-resolution copies of its videos in these
+    /// folders. They are not the user's own files.
+    private static func isCameraHelperFolder(_ url: URL) -> Bool {
+        ["THMBNL", "SUB"].contains(url.lastPathComponent.uppercased())
+            && url.deletingLastPathComponent().lastPathComponent.uppercased() == "M4ROOT"
+            && (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+    }
+
+    /// Recursively collects photo and video files on a volume, throwing
     /// a descriptive error when the volume is missing or cannot be read.
     /// Subfolders without read permission are skipped and reported. Any other
     /// error (such as a card pulled out mid-scan) fails the scan, so a partial
@@ -120,7 +128,9 @@ nonisolated enum CardScanner {
 
         for case let url as URL in enumerator {
             if Task.isCancelled { break }
-            if let file = photoFile(at: url) {
+            if isCameraHelperFolder(url) {
+                enumerator.skipDescendants()
+            } else if let file = photoFile(at: url) {
                 result.files.append(file)
             }
         }

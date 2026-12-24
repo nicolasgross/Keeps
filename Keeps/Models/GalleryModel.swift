@@ -29,7 +29,7 @@ final class GalleryModel {
         }
     }
 
-    /// Whether RAW+JPEG goes into Photos as two photos instead of one.
+    /// Whether RAW+JPEG (or HEIF) goes into Photos as two photos instead of one.
     /// Persisted across launches.
     var importsPairsSeparately = true {
         didSet {
@@ -78,7 +78,7 @@ final class GalleryModel {
         }
     }
 
-    /// File used for thumbnails when a shot has both JPEG and RAW.
+    /// File used for thumbnails when a shot has both JPEG (or HEIF) and RAW.
     /// Persisted across launches; JPEG is the default.
     var thumbnailFormat: ThumbnailFormat = .jpeg {
         didSet {
@@ -620,6 +620,7 @@ final class GalleryModel {
         if selectedVolume == volume {
             selectVolume(nil)
         }
+        closeViewer(onVolume: volume)
         FileManager.default.unmountVolume(
             at: volume,
             options: [.allPartitionsAndEjectDisk, .withoutUI]
@@ -635,6 +636,15 @@ final class GalleryModel {
                 self?.refreshVolumes()
             }
         }
+    }
+
+    /// Closes the viewer when the shot it shows lies on `volume`, also from the
+    /// Keeps screen or a folder source. An open video would block ejecting.
+    func closeViewer(onVolume volume: URL) {
+        guard openShotID != nil,
+              let folder = commandShots.first?.id.folder,
+              KeepsStore.relativePath(of: folder, in: KeepsStore.rootPath(of: volume)) != nil else { return }
+        openShotID = nil
     }
 
     /// Re-scans the selected card or folder for files added or removed
@@ -726,8 +736,9 @@ final class GalleryModel {
         undoManager?.removeAllActions(withTarget: self)
     }
 
-    /// Groups scanned files into shots: one JPEG + one RAW that share a base
-    /// name and a folder. Cameras restart numbering in new DCIM folders, so the
+    /// Groups scanned files into shots: one JPEG (or HEIF) + one RAW that share
+    /// a base name and a folder. Every video is a shot of its own, as cameras
+    /// number videos independently of photos. Cameras restart numbering in new DCIM folders, so the
     /// same name in another folder is an unrelated photo. Extra files of the
     /// same kind become shots of their own, so no file is ever left out.
     static func groupShots(_ files: [PhotoFile], source: URL) -> [Shot] {
@@ -743,7 +754,9 @@ final class GalleryModel {
             let group = grouped[key]!.sorted { $0.url.lastPathComponent < $1.url.lastPathComponent }
             let jpegs = group.filter { $0.kind == .jpeg }
             let raws = group.filter { $0.kind == .raw }
-            let main = Shot(source: source, baseName: key.baseName, jpeg: jpegs.first, raw: raws.first)
+            let main = jpegs.isEmpty && raws.isEmpty
+                ? []
+                : [Shot(source: source, baseName: key.baseName, jpeg: jpegs.first, raw: raws.first)]
             let extras = (jpegs.dropFirst() + raws.dropFirst()).map { file in
                 Shot(
                     source: source,
@@ -753,7 +766,10 @@ final class GalleryModel {
                     variant: file.url.lastPathComponent
                 )
             }
-            return [main] + extras
+            let videos = group.filter { $0.kind == .video }.map { file in
+                Shot(source: source, baseName: key.baseName, jpeg: nil, raw: nil, video: file)
+            }
+            return main + extras + videos
         }
     }
 
@@ -1046,7 +1062,12 @@ final class GalleryModel {
                 }
                 return a.source.path < b.source.path
             }
-            return a.baseName.localizedStandardCompare(b.baseName) == .orderedAscending
+            let order = a.baseName.localizedStandardCompare(b.baseName)
+            if order != .orderedSame {
+                return order == .orderedAscending
+            }
+            // A photo and a video often share a name, so keep their order fixed.
+            return (a.id.folder, a.id.variant) < (b.id.folder, b.id.variant)
         }
     }
 
@@ -1065,10 +1086,11 @@ final class GalleryModel {
     }
 
     /// Photos to create for the given shots: one per file to import, except
-    /// that a shot's RAW and JPEG form one unless they are imported separately.
+    /// that a shot's RAW and JPEG (or HEIF) form one unless they are imported
+    /// separately.
     func importItems(from shots: [Shot]) -> [PhotoImportItem] {
         shots.flatMap { shot -> [PhotoImportItem] in
-            // At most one file per format, JPEG first.
+            // At most one file per format, JPEG or HEIF first.
             let files = filesToImport(from: [shot])
             if files.count > 1, !importsPairsSeparately {
                 return [PhotoImportItem(files: files)]
@@ -1200,9 +1222,8 @@ final class GalleryModel {
         } else {
             importResult = nil
             lastImportSummary = "Imported \(result.importedCount) files to \(result.albumTitle)."
-            let fileWord = result.importedCount == 1 ? "file" : "files"
             showStatusNotice(
-                "Successfully imported \(result.importedCount) \(fileWord) to “\(result.albumTitle)” in Photos."
+                "Successfully imported \(result.importedCount.counted("file")) to “\(result.albumTitle)” in Photos."
             )
         }
     }
@@ -1282,9 +1303,8 @@ final class GalleryModel {
         if result.failedCount > 0 {
             exportResult = result
         } else {
-            let fileWord = result.exportedCount == 1 ? "file" : "files"
             showStatusNotice(
-                "Exported \(result.exportedCount) \(fileWord) to “\(result.destination.lastPathComponent)”."
+                "Exported \(result.exportedCount.counted("file")) to “\(result.destination.lastPathComponent)”."
             )
         }
     }
@@ -1298,6 +1318,7 @@ enum ViewerCommand {
     case previous
     case next
     case toggleVariant
+    case playPause
     case close
 }
 

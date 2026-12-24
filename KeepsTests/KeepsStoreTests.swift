@@ -82,6 +82,23 @@ struct KeepsStoreTests {
         #expect(dated)
     }
 
+    @Test func restoresHEIFPairsAndVideosWithTheSameIDs() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let folder = fixture.root.appendingPathComponent("Card", isDirectory: true)
+        for name in ["A.HIF", "A.ARW", "A.MOV"] {
+            try TestSupport.writeFile(at: folder.appendingPathComponent(name), contents: name)
+        }
+        let first = fixture.model()
+        let shots = await keepAll(in: folder, model: first)
+        #expect(shots.map(\.formatLabel) == ["RAW+HEIF", "VIDEO"])
+
+        let second = fixture.model()
+        await restore(second, count: 2)
+        #expect(second.pickedShots == Set(shots.map(\.id)))
+        #expect(second.pickedShotList.map { $0.files.map(\.url.lastPathComponent) } == [["A.HIF", "A.ARW"], ["A.MOV"]])
+    }
+
     @Test func changedFilesDecideWhetherAShotComesBack() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }

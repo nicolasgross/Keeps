@@ -13,15 +13,23 @@ struct ThumbnailView: View {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    .overlay {
+                        if file.kind == .video {
+                            Image(systemName: "play.circle.fill")
+                                .font(.title)
+                                .foregroundStyle(.white, .black.opacity(0.6))
+                                .accessibilityHidden(true)
+                        }
+                    }
             } else {
                 Rectangle()
                     .fill(.quaternary)
                     .overlay {
                         if didFail {
-                            Image(systemName: "photo.badge.exclamationmark")
+                            Image(systemName: file.kind == .video ? "video.slash" : "photo.badge.exclamationmark")
                                 .font(.title2)
                                 .foregroundStyle(.secondary)
-                                .help("No preview available for this photo")
+                                .help("No preview available for this \(file.kind == .video ? "video" : "photo")")
                                 .accessibilityLabel("No preview available")
                         } else {
                             ProgressView().controlSize(.small)

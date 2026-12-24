@@ -1,7 +1,8 @@
+import AVFoundation
 import Foundation
 import ImageIO
 
-/// EXIF and image properties read from a photo file.
+/// EXIF and image properties read from a photo file, or those of a video.
 nonisolated struct PhotoMetadata: Sendable {
     var pixelWidth: Int?
     var pixelHeight: Int?
@@ -19,12 +20,20 @@ nonisolated struct PhotoMetadata: Sendable {
     var latitude: Double?
     var longitude: Double?
     var altitude: Double?
+    /// Length of a video in seconds.
+    var duration: Double?
+    var frameRate: Double?
+    var codec: String?
 }
 
-/// Reads EXIF/image metadata and capture dates from photo files.
+/// Reads metadata and capture dates from photo and video files.
 nonisolated enum MetadataService {
     static func captureDate(for file: PhotoFile) async -> Date? {
-        await runInBackground(priority: .utility) {
+        if file.kind == .video {
+            let date = await videoCreationDate(of: AVURLAsset(url: file.url))
+            return date ?? fallbackDate(for: file)
+        }
+        return await runInBackground(priority: .utility) {
             guard !Task.isCancelled else { return nil }
             let metadata = metadataSync(for: file)
             return metadata.dateTaken ?? fallbackDate(for: file)
@@ -32,9 +41,84 @@ nonisolated enum MetadataService {
     }
 
     static func metadata(for file: PhotoFile) async -> PhotoMetadata {
-        await runInBackground(priority: .utility) {
+        if file.kind == .video {
+            return await videoMetadata(for: file.url)
+        }
+        return await runInBackground(priority: .utility) {
             guard !Task.isCancelled else { return PhotoMetadata() }
             return metadataSync(for: file)
+        }
+    }
+
+    // MARK: Video
+
+    private static func videoMetadata(for url: URL) async -> PhotoMetadata {
+        let asset = AVURLAsset(url: url)
+        var metadata = PhotoMetadata()
+        if let duration = try? await asset.load(.duration), duration.isNumeric {
+            metadata.duration = duration.seconds
+        }
+        if let track = try? await asset.loadTracks(withMediaType: .video).first,
+           let (size, transform, frameRate, formats) = try? await track.load(
+               .naturalSize, .preferredTransform, .nominalFrameRate, .formatDescriptions
+           ) {
+            // A video held upright is stored sideways with a rotation.
+            let rotated = size.applying(transform)
+            metadata.pixelWidth = Int(abs(rotated.width).rounded())
+            metadata.pixelHeight = Int(abs(rotated.height).rounded())
+            metadata.frameRate = frameRate > 0 ? Double(frameRate) : nil
+            metadata.codec = formats.first.map { codecName(CMFormatDescriptionGetMediaSubType($0)) }
+        }
+
+        let items = (try? await asset.load(.metadata)) ?? []
+        func text(_ identifiers: AVMetadataIdentifier...) async -> String? {
+            for identifier in identifiers {
+                for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: identifier) {
+                    if let value = stringValue(try? await item.load(.stringValue)) { return value }
+                }
+            }
+            return nil
+        }
+        metadata.cameraMake = await text(.quickTimeMetadataMake, .quickTimeUserDataMake)
+        metadata.cameraModel = await text(.quickTimeMetadataModel, .quickTimeUserDataModel)
+        if let location = await text(.quickTimeMetadataLocationISO6709, .quickTimeUserDataLocationISO6709) {
+            apply(iso6709: location, to: &metadata)
+        }
+        metadata.dateTaken = await videoCreationDate(of: asset)
+        return metadata
+    }
+
+    /// Only Apple's creation date item, which includes the time zone. The time
+    /// in the MP4/QuickTime header is deliberately not used: cameras often write
+    /// local time there labelled as UTC, which would sort videos hours off.
+    private static func videoCreationDate(of asset: AVURLAsset) async -> Date? {
+        let items = (try? await asset.load(.metadata)) ?? []
+        guard let item = AVMetadataItem.metadataItems(
+            from: items, filteredByIdentifier: .quickTimeMetadataCreationDate
+        ).first else { return nil }
+        return try? await item.load(.dateValue)
+    }
+
+    /// Reads a location like “+37.7749-122.4194+010.500/”.
+    private static func apply(iso6709 location: String, to metadata: inout PhotoMetadata) {
+        let values = location.matches(of: /[+-][0-9]+(\.[0-9]+)?/).compactMap { Double($0.output.0) }
+        guard values.count >= 2 else { return }
+        metadata.latitude = values[0]
+        metadata.longitude = values[1]
+        metadata.altitude = values.count > 2 ? values[2] : nil
+    }
+
+    /// Common name of a video codec, else its four-character code.
+    private static func codecName(_ code: FourCharCode) -> String {
+        let bytes = [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: code >> $0) }
+        let fourCC = (String(bytes: bytes, encoding: .macOSRoman) ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        return switch fourCC {
+        case "avc1", "avc3": "H.264"
+        case "hvc1", "hev1": "HEVC"
+        case "apco", "apcs", "apcn", "apch", "ap4h", "ap4x": "Apple ProRes"
+        case "jpeg", "mjpa", "mjpb": "Motion JPEG"
+        default: fourCC
         }
     }
 

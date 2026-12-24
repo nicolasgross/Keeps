@@ -1,4 +1,8 @@
+import AVFoundation
 import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
 @testable import Keeps
 
 /// Shared fixtures for unit tests.
@@ -36,6 +40,75 @@ enum TestSupport {
         )
         try Data(contents.utf8).write(to: url)
         return url
+    }
+
+    /// Writes a small real HEIC picture.
+    static func writeHEIC(at url: URL) throws {
+        let context = try #require(CGContext(
+            data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        context.setFillColor(red: 0.5, green: 0.25, blue: 0.75, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        let destination = try #require(CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.heic.identifier as CFString, 1, nil
+        ))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+
+    /// Writes a real one-second H.264 movie of 64 × 48 pixels at 10 fps.
+    static func writeVideo(
+        at url: URL,
+        rotated: Bool = false,
+        metadata: [AVMetadataIdentifier: String] = [:]
+    ) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        writer.metadata = metadata.map { identifier, value in
+            let item = AVMutableMetadataItem()
+            item.identifier = identifier
+            item.value = value as NSString
+            return item
+        }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: 64,
+            AVVideoHeightKey: 48,
+        ])
+        if rotated {
+            input.transform = CGAffineTransform(rotationAngle: .pi / 2)
+        }
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 64,
+            kCVPixelBufferHeightKey as String: 48,
+        ])
+        writer.add(input)
+        #expect(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let pool = try #require(adaptor.pixelBufferPool)
+        for frame in 0..<10 {
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            while !input.isReadyForMoreMediaData {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            #expect(adaptor.append(try #require(buffer), withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 10)))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 10, timescale: 10))
+        await writer.finishWriting()
+        #expect(writer.status == .completed)
+    }
+
+    /// A shot holding one video.
+    static func makeVideoShot(
+        baseName: String,
+        source: URL = URL(fileURLWithPath: "/Volumes/CARD"),
+        size: Int64? = 3_000
+    ) -> Shot {
+        let video = PhotoFile(url: source.appendingPathComponent("\(baseName).MOV"), kind: .video, fileSize: size)
+        return Shot(source: source, baseName: baseName, jpeg: nil, raw: nil, video: video)
     }
 
     /// Creates an isolated `UserDefaults` suite for tests that touch settings.

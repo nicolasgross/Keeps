@@ -8,19 +8,19 @@
 
 ### 1. Browse
 
-Insert an SD card or add a folder, and mark the photos you want to keep with a heart. RAW and JPEG files of the same photo appear as one.
+Insert an SD card or add a folder, and mark the photos you want to keep with a heart. RAW and JPEG or HEIF files of the same photo appear as one. Keeps supports JPEG, HEIF and RAW photos and MOV, MP4 and M4V videos.
 
 ![Thumbnails of a folder, five photos marked with a heart](docs/1-browse.png)
 
 ### 2. Take a closer look
 
-Open a photo to zoom in, compare its RAW and JPEG versions and look at EXIF data.
+Open a photo to zoom in, compare its RAW and JPEG or HEIF versions and look at EXIF data.
 
 ![A photo filling the window, with its format choices below](docs/2-viewer.png)
 
 ### 3. Import your Keeps
 
-Your Keeps from all cards and folders come together in one place. Choose RAW, JPEG or both for each photo, then import them into an album in Apple Photos, including shared albums, or export them to a folder.
+Your Keeps from all cards and folders come together in one place. Choose RAW, JPEG or HEIF, or both for each photo, then import them into an album in Apple Photos, including shared albums, or export them to a folder.
 
 ![The Keeps screen with format checkboxes and the Import button](docs/3-keeps.png)
 

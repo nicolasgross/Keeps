@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The formats of a kept shot with their file sizes. Checkboxes choose what to
 /// import and only appear when the shot has both formats, so an empty box
-/// always means “available, but left out”.
+/// always means “available, but left out”. A video has no choice to make.
 struct ImportFormatRows: View {
     let model: GalleryModel
     let shot: Shot
@@ -33,8 +33,9 @@ private struct ImportFormatRow: View {
         let isIncluded = mode.wants(kind)
         // At least one format is always imported.
         let isLocked = isIncluded && mode != .both
+        let formatName = shot.file(kind: kind)?.formatName ?? kind.displayName
         HStack(spacing: 5) {
-            Toggle(kind.displayName, isOn: Binding(
+            Toggle(formatName, isOn: Binding(
                 get: { isIncluded },
                 set: { model.setImportsFile($0, kind: kind, for: shot) }
             ))
@@ -56,7 +57,7 @@ private struct ImportFormatRow: View {
         }
         .help(isLocked
               ? "At least one format is imported. Turn on the other one to leave this one out."
-              : "Import the \(kind.displayName) file of \(shot.baseName)")
+              : "Import the \(formatName) file of \(shot.baseName)")
     }
 }
 
@@ -66,7 +67,7 @@ private struct FormatSizeLabel: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Text(file.kind.displayName)
+            Text(file.formatName)
             Spacer(minLength: 4)
             Text(file.formattedSize ?? "—")
                 .monospacedDigit()

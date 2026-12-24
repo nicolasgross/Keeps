@@ -65,6 +65,16 @@ struct AppLifecycleTests {
         #expect(KeepsMenuRules.thumbnailSize(stepping: 100, by: -25, range: range) == 100)
     }
 
+    @Test func importFormatsIgnoreVideos() {
+        let both = TestSupport.makeShot(baseName: "A")
+        let video = TestSupport.makeVideoShot(baseName: "B")
+        #expect(KeepsMenuRules.photos(in: [both, video]) == [both])
+        #expect(KeepsMenuRules.sharedImportModes(for: [both, video]) == ImportMode.allCases)
+        #expect(KeepsMenuRules.sharedImportModes(for: [video]).isEmpty)
+        #expect(KeepsMenuRules.commonImportMode(for: [video, both]) { _ in .rawOnly } == .rawOnly)
+        #expect(KeepsMenuRules.commonImportMode(for: [video]) { _ in .both } == nil)
+    }
+
     @Test func sharedImportModesKeepOnlyModesEveryShotCanUse() {
         let both = TestSupport.makeShot(baseName: "A")
         let jpegOnly = TestSupport.makeShot(baseName: "B", hasRAW: false)

@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Grid of all shots in the current source (one cell per JPEG+RAW shot)
+/// Grid of all shots in the current source (one cell per photo or video)
 /// with name, capture date and pick badges.
 struct GalleryView: View {
     let model: GalleryModel
@@ -32,7 +32,7 @@ struct GalleryView: View {
         Group {
             if shots.isEmpty {
                 ContentUnavailableView(
-                    "No Pictures Found",
+                    "No Photos or Videos Found",
                     systemImage: "photo.on.rectangle.angled",
                     description: Text(emptyDescription)
                 )
@@ -51,7 +51,7 @@ struct GalleryView: View {
 
     private var emptyDescription: String {
         let location = model.selectedVolume?.lastPathComponent ?? "this location"
-        let message = "No supported JPEG or RAW photos were found in “\(location)”."
+        let message = "No supported photos or videos were found in “\(location)”."
         return [message, model.scanWarning].compactMap { $0 }.joined(separator: "\n")
     }
 
@@ -203,7 +203,9 @@ struct GalleryView: View {
 
     private func accessibilityLabel(for shot: Shot) -> String {
         var parts = [shot.baseName]
-        parts.append(shot.hasBoth ? "RAW and JPEG" : shot.formatLabel)
+        parts.append(shot.hasBoth
+            ? "RAW and \(shot.jpeg?.formatName ?? "")"
+            : shot.thumbnailFile?.formatName ?? "")
         if model.isPicked(shot) {
             parts.append("Kept")
         }

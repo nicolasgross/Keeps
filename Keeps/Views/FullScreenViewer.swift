@@ -1,10 +1,11 @@
+import AVFoundation
 import SwiftUI
 
 /// Viewer for culling shots, shown over the whole window.
 /// Keyboard: ← / → or H / L navigate, Space or P picks, V toggles JPEG/RAW,
 /// I cycles import mode, X toggles the info sidebar, +/− zoom, 0 resets
-/// zoom, Esc closes.
-/// Shots with both formats can be switched between JPEG and RAW views.
+/// zoom, Return plays or pauses a video, Esc closes.
+/// Shots with both formats can be switched between JPEG (or HEIF) and RAW views.
 struct FullScreenViewer: View {
     let model: GalleryModel
     let shots: [Shot]
@@ -26,6 +27,10 @@ struct FullScreenViewer: View {
     @State private var magnifyStartOffset: CGSize = .zero
     @State private var canvasSize: CGSize = .zero
     @State private var metadata: PhotoMetadata?
+    /// Only holds an item while a video is shown, as an open file blocks ejecting.
+    @State private var player = AVPlayer()
+    /// Whether AVFoundation can play the video last checked.
+    @State private var videoCheck: (url: URL, isPlayable: Bool)?
     @FocusState private var isViewerFocused: Bool
 
     private var currentShot: Shot {
@@ -35,6 +40,10 @@ struct FullScreenViewer: View {
 
     private var currentFile: PhotoFile? {
         currentShot.file(kind: variantKind) ?? currentShot.thumbnailFile
+    }
+
+    private var isVideo: Bool {
+        currentShot.video != nil
     }
 
     private var metadataTaskKey: String {
@@ -56,6 +65,7 @@ struct FullScreenViewer: View {
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipped()
                     .contentShape(Rectangle())
+                    // Zooming is for photos; a video's clicks belong to its player.
                     .gesture(
                         MagnifyGesture(minimumScaleDelta: 0.01)
                             .onChanged { handleMagnify($0, in: geometry.size) }
@@ -64,11 +74,13 @@ struct FullScreenViewer: View {
                                 DragGesture(minimumDistance: 1)
                                     .onChanged { handleDrag($0, in: geometry.size) }
                                     .onEnded { _ in endDrag(in: geometry.size) }
-                            )
+                            ),
+                        including: isVideo ? .subviews : .all
                     )
-                    .onTapGesture(count: 2) {
-                        toggleDoubleClickZoom()
-                    }
+                    .gesture(
+                        TapGesture(count: 2).onEnded { toggleDoubleClickZoom() },
+                        including: isVideo ? .subviews : .all
+                    )
                     .simultaneousGesture(TapGesture(count: 1).onEnded {
                         // Clicking the photo restores keyboard browsing after
                         // interacting with a control in the bottom bar.
@@ -90,7 +102,7 @@ struct FullScreenViewer: View {
                             .padding(.vertical, 4)
                             .background(.black.opacity(0.6), in: Capsule())
                             .padding(12)
-                            .accessibilityLabel("Photo \(index + 1) of \(shots.count)")
+                            .accessibilityLabel("\(isVideo ? "Video" : "Photo") \(index + 1) of \(shots.count)")
                     }
                     .onAppear {
                         canvasSize = geometry.size
@@ -132,11 +144,12 @@ struct FullScreenViewer: View {
             Task { @MainActor in
                 isViewerFocused = true
             }
-            variantKind = currentShot.jpeg != nil ? .jpeg : .raw
         }
         .onChange(of: currentFile) {
             resetZoom()
+            releaseVideo()
         }
+        .onDisappear(perform: releaseVideo)
         .onChange(of: model.viewerRequest?.id) {
             guard let command = model.viewerRequest?.command else { return }
             perform(command)
@@ -156,6 +169,12 @@ struct FullScreenViewer: View {
         .onKeyPress("=") { zoom(by: 1.25); return .handled }
         .onKeyPress("-") { zoom(by: 0.8); return .handled }
         .onKeyPress("0") { resetZoom(); return .handled }
+        // Not on repeats: holding the Return that opened the viewer must not play.
+        .onKeyPress(.return, phases: .down) { _ in
+            guard isVideo else { return .ignored }
+            togglePlayback()
+            return .handled
+        }
         .onKeyPress(.escape) { onClose(); return .handled }
         .task(id: currentFile) {
             guard let currentFile else {
@@ -163,23 +182,10 @@ struct FullScreenViewer: View {
                 isLoading = false
                 return
             }
-
-            // Show recently viewed or prefetched images immediately.
-            if let cached = ThumbnailService.cachedLargePreview(for: currentFile) {
-                image = cached
-                isLoading = false
-                prefetchNeighbors()
-                return
-            }
-
-            image = nil
-            isLoading = true
-            let loaded = await ThumbnailService.largePreview(for: currentFile)
-            guard !Task.isCancelled else { return }
-            image = loaded
-            isLoading = false
-            if loaded != nil {
-                prefetchNeighbors()
+            if currentFile.kind == .video {
+                await loadVideo(currentFile)
+            } else {
+                await loadImage(currentFile)
             }
         }
         .task(id: metadataTaskKey) {
@@ -196,9 +202,75 @@ struct FullScreenViewer: View {
 
     // MARK: Image
 
+    private func loadImage(_ file: PhotoFile) async {
+        // Show recently viewed or prefetched images immediately.
+        if let cached = ThumbnailService.cachedLargePreview(for: file) {
+            image = cached
+            isLoading = false
+            prefetchNeighbors()
+            return
+        }
+
+        image = nil
+        isLoading = true
+        let loaded = await ThumbnailService.largePreview(for: file)
+        guard !Task.isCancelled else { return }
+        image = loaded
+        isLoading = false
+        if loaded != nil {
+            prefetchNeighbors()
+        }
+    }
+
+    /// Shows the poster frame, then hands the video to the player, paused.
+    private func loadVideo(_ file: PhotoFile) async {
+        releaseVideo()
+        let asset = AVURLAsset(url: file.url)
+        async let isPlayable = asset.load(.isPlayable)
+        await loadImage(file)
+        let canPlay = (try? await isPlayable) ?? false
+        guard !Task.isCancelled else { return }
+        videoCheck = (file.url, canPlay)
+        if canPlay {
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        }
+    }
+
+    private func releaseVideo() {
+        videoCheck = nil
+        VideoPlayerView.release(player)
+    }
+
+    private func togglePlayback() {
+        guard let item = player.currentItem else { return }
+        if player.rate != 0 {
+            player.pause()
+            return
+        }
+        // Play again from the start once the end was reached.
+        if item.duration.isNumeric, player.currentTime() >= item.duration {
+            player.seek(to: .zero)
+        }
+        player.play()
+    }
+
     @ViewBuilder
     private var viewerImage: some View {
-        if let image {
+        if let check = videoCheck, check.url == currentFile?.url {
+            if check.isPlayable {
+                VideoPlayerView(player: player) {
+                    // The player took the keyboard: take it back.
+                    isViewerFocused = false
+                    Task { @MainActor in
+                        isViewerFocused = true
+                    }
+                }
+                .padding(imagePadding)
+                .accessibilityLabel(currentShot.baseName)
+            } else {
+                unavailablePreview(systemImage: "video.slash", description: "This video can’t be played.")
+            }
+        } else if let image {
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.high)
@@ -209,15 +281,22 @@ struct FullScreenViewer: View {
             ProgressView()
                 .controlSize(.large)
                 .tint(.white)
-                .accessibilityLabel("Loading photo")
+                .accessibilityLabel(isVideo ? "Loading video" : "Loading photo")
+        } else if isVideo {
+            // No poster; the player or the message above follows shortly.
+            Color.clear
         } else {
-            ContentUnavailableView(
-                "Preview Unavailable",
-                systemImage: "photo",
-                description: Text("This photo could not be displayed.")
-            )
-            .environment(\.colorScheme, .dark)
+            unavailablePreview(systemImage: "photo", description: "This photo could not be displayed.")
         }
+    }
+
+    private func unavailablePreview(systemImage: String, description: String) -> some View {
+        ContentUnavailableView(
+            "Preview Unavailable",
+            systemImage: systemImage,
+            description: Text(description)
+        )
+        .environment(\.colorScheme, .dark)
     }
 
     // MARK: Top-right controls
@@ -377,15 +456,15 @@ struct FullScreenViewer: View {
                 HStack(spacing: 4) {
                     Image(systemName: "eye")
                         .frame(width: 16)
-                    Text(currentFile?.kind.displayName ?? "JPEG")
+                    Text(currentFile?.formatName ?? "")
                         .frame(width: 34, alignment: .leading)
                 }
                 .font(.body)
             }
             .buttonStyle(.bordered)
-            .help("Preview the JPEG or RAW version (V)")
+            .help("Preview the \(currentShot.jpeg?.formatName ?? "") or RAW version (V)")
             .accessibilityLabel(
-                "Viewing \(currentFile?.kind.displayName ?? "JPEG"). Toggle with V"
+                "Viewing \(currentFile?.formatName ?? ""). Toggle with V"
             )
         }
     }
@@ -399,7 +478,7 @@ struct FullScreenViewer: View {
 
             Picker("Import format", selection: importModeSelection) {
                 ForEach(currentShot.availableModes) { mode in
-                    Text(mode.displayName)
+                    Text(mode.displayName(for: [currentShot]))
                         .font(.body)
                         .frame(minWidth: 74)
                         .tag(mode)
@@ -443,7 +522,7 @@ struct FullScreenViewer: View {
                     .foregroundStyle(.primary)
             }
             // Show the size of every file present for the shot, joined
-            // as "JPEG size + RAW size" when both exist.
+            // as "RAW size + JPEG size" when both exist.
             if let sizes = currentShot.fileSizeSummary {
                 Text(sizes)
                     .font(.caption)
@@ -528,6 +607,7 @@ struct FullScreenViewer: View {
     }
 
     private func zoom(by factor: CGFloat) {
+        guard !isVideo else { return }
         let newScale = min(max(zoomScale * factor, 1), maxZoom)
         guard abs(newScale - zoomScale) > 0.0001 else { return }
         let ratio = newScale / zoomScale
@@ -592,6 +672,7 @@ struct FullScreenViewer: View {
         case .previous: navigate(by: -1)
         case .next: navigate(by: 1)
         case .toggleVariant: toggleVariant()
+        case .playPause: togglePlayback()
         case .close: onClose()
         }
     }

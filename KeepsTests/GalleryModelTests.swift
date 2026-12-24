@@ -128,6 +128,84 @@ struct GalleryModelTests {
         #expect(Set(shots.flatMap(\.files)) == Set(files))
     }
 
+    @Test func pairsHEIFWithRAWAndKeepsVideosSeparate() {
+        let source = URL(fileURLWithPath: "/Volumes/CARD")
+        func file(_ name: String) -> PhotoFile {
+            let url = source.appendingPathComponent(name)
+            return PhotoFile(url: url, kind: PhotoFile.kind(forExtension: url.pathExtension)!, fileSize: nil)
+        }
+        let pair = GalleryModel.groupShots([file("A.HIF"), file("A.ARW")], source: source)
+        #expect(pair.map(\.formatLabel) == ["RAW+HEIF"])
+
+        let shots = GalleryModel.groupShots(
+            [file("A.JPG"), file("A.HIF"), file("A.ARW"), file("A.MOV"), file("B.MP4")],
+            source: source
+        )
+        #expect(shots.map { $0.files.map(\.url.lastPathComponent) } == [
+            ["A.HIF", "A.ARW"], ["A.JPG"], ["A.MOV"], ["B.MP4"],
+        ])
+        #expect(Set(shots.map(\.id)).count == 4)
+        #expect(shots[3].id.variant == "B.MP4")
+    }
+
+    @Test func videosAreImportedUnderEveryModeAndOverride() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let video = TestSupport.makeVideoShot(baseName: "A")
+        for defaultMode in ImportMode.allCases {
+            model.defaultImportMode = defaultMode
+            for override in [nil] + ImportMode.allCases.map(Optional.some) {
+                model.setModeOverride(override, for: video)
+                for separately in [true, false] {
+                    model.importsPairsSeparately = separately
+                    #expect(model.filesToImport(from: [video]) == video.files)
+                    #expect(model.importItems(from: [video]).map(\.files) == [video.files])
+                }
+            }
+        }
+    }
+
+    @Test func ejectingClosesTheViewerForShotsOnTheVolume() async throws {
+        let root = try TestSupport.makeTemporaryDirectory("EjectViewer")
+        defer { TestSupport.remove(root) }
+        let card = root.appendingPathComponent("Card", isDirectory: true)
+        let onCard = card.appendingPathComponent("DCIM", isDirectory: true)
+        // Its path starts like the card's, but it is not on it.
+        let elsewhere = root.appendingPathComponent("Card 2", isDirectory: true)
+        try TestSupport.writeFile(at: onCard.appendingPathComponent("A.MOV"))
+        try TestSupport.writeFile(at: elsewhere.appendingPathComponent("B.MOV"))
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+
+        func firstShot(of source: URL) async throws -> Shot {
+            model.selectVolume(source)
+            let scanned = await TestSupport.waitUntil { !model.isScanning && !model.shots.isEmpty }
+            #expect(scanned)
+            return try #require(model.shots.first)
+        }
+
+        // The card itself, and a folder source on it.
+        for source in [card, onCard] {
+            model.openShotID = try await firstShot(of: source).id
+            model.closeViewer(onVolume: card)
+            #expect(model.openShotID == nil)
+        }
+
+        let other = try await firstShot(of: elsewhere)
+        model.openShotID = other.id
+        model.closeViewer(onVolume: card)
+        #expect(model.openShotID == other.id)
+
+        // As from the Keeps screen: the card's shot is open, another source is selected.
+        let kept = try await firstShot(of: card)
+        _ = try await firstShot(of: elsewhere)
+        model.openShotID = kept.id
+        model.closeViewer(onVolume: card)
+        #expect(model.openShotID == nil)
+    }
+
     @Test func sortsByNameAndDirection() {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

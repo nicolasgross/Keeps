@@ -99,7 +99,7 @@ struct PhotoImportWorkflowTests {
 
     private func item(_ names: String...) -> PhotoImportItem {
         PhotoImportItem(files: names.map {
-            PhotoFile(url: url($0), kind: $0.hasSuffix(".cr3") ? .raw : .jpeg, fileSize: nil)
+            PhotoFile(url: url($0), kind: PhotoFile.kind(forExtension: url($0).pathExtension)!, fileSize: nil)
         })
     }
 
@@ -268,6 +268,43 @@ struct PhotoImportWorkflowTests {
         #expect(result.rejectedCount == 1)
         #expect(result.skippedCount == 1)
         #expect(fake.library.isEmpty)
+    }
+
+    @Test func videosGetTransactionsOfTheirOwnInImportOrder() async throws {
+        let fake = FakeLibrary()
+        let names = ["a.jpg", "b.jpg", "c.mov", "d.mp4", "e.jpg"] + (0..<11).map { "\($0).jpg" }
+        let result = try await PhotoImporter.importFiles(files(names), albumTitle: "Trip", into: fake)
+        #expect(fake.transactions == [
+            ["a.jpg", "b.jpg"], ["c.mov"], ["d.mp4"],
+            ["e.jpg"] + (0..<9).map { "\($0).jpg" }, ["9.jpg", "10.jpg"],
+        ])
+        #expect(result.importedFiles == names)
+        #expect(fake.album == names)
+    }
+
+    @Test func aBadVideoIsTriedOnceAndLeavesPhotosAlone() async throws {
+        let fake = FakeLibrary()
+        let result = try await PhotoImporter.importFiles(
+            files(["a.jpg", "bad.mov", "b.jpg"]), albumTitle: "Trip", into: fake
+        )
+        #expect(fake.transactions == [["a.jpg"], ["bad.mov"], ["b.jpg"]])
+        #expect(result.importedFiles == ["a.jpg", "b.jpg"])
+        #expect(result.rejectedCount == 1)
+        #expect(result.rejectedFiles.first?.hasPrefix("bad.mov — ") == true)
+        #expect(result.requestedCount == 3)
+    }
+
+    @Test func cancellingBetweenVideosSkipsTheRest() async throws {
+        let fake = FakeLibrary()
+        fake.onTransaction = { withUnsafeCurrentTask { $0?.cancel() } }
+        let input = files(["a.mov", "b.mov", "c.jpg"])
+        let result = try await Task {
+            try await PhotoImporter.importFiles(input, albumTitle: "Trip", into: fake)
+        }.value
+        #expect(result.cancelled)
+        #expect(result.importedFiles == ["a.mov"])
+        #expect(result.skippedCount == 2)
+        #expect(fake.album == ["a.mov"])
     }
 
     @Test func choosesOwnAlbumThenSharedAlbum() throws {

@@ -175,7 +175,7 @@ struct SelectedPhotosView: View {
                     Text("No Keeps yet")
                         .font(.callout.weight(.medium))
                 } else {
-                    Text("\(filesToImport.count) \(filesToImport.count == 1 ? "file" : "files") · \(totalSize.formattedFileSize)")
+                    Text("\(filesToImport.count.counted("file")) · \(totalSize.formattedFileSize)")
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
                 }

@@ -27,10 +27,10 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Nicolas Gross</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Keeps needs permission to add your selected photos to the Photos library.</string>
+	<string>Keeps needs permission to add your selected photos and videos to the Photos library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Keeps uses your Photos library to find or create your destination album and add the photos you selected for import.</string>
+	<string>Keeps uses your Photos library to find or create your destination album and add the photos and videos you selected for import.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Keeps reads the photos on your SD card so you can choose which ones to keep.</string>
+	<string>Keeps reads the photos and videos on your SD card so you can choose which ones to keep.</string>
 </dict>
 </plist>

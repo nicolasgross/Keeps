@@ -19,8 +19,9 @@ struct KeepsHelpView: View {
         ("← / → or H / L", "Previous or next photo"),
         ("↑ / ↓", "Previous or next photo"),
         ("Space or P", "Keep or remove the photo"),
-        ("V", "Switch between JPEG and RAW preview"),
-        ("I", "Cycle the import format (JPEG, RAW, RAW+JPEG)"),
+        ("V", "Switch between JPEG or HEIF and RAW preview"),
+        ("I", "Cycle the import format (JPEG or HEIF, RAW, both)"),
+        ("Return", "Play or pause a video"),
         ("X or ⌘I", "Show or hide photo info"),
         ("⌘[ / ⌘]", "Previous or next photo"),
         ("⌘+ / ⌘- / ⌘0", "Zoom in, zoom out, or zoom to fit"),
@@ -29,7 +30,7 @@ struct KeepsHelpView: View {
     ]
 
     private let appShortcuts: [(String, String)] = [
-        ("⌘O", "Add a folder of photos"),
+        ("⌘O", "Add a folder of photos and videos"),
         ("⇧⌘I", "Import Keeps into Photos"),
         ("⇧⌘E", "Export Keeps to a folder"),
         ("⇧⌘R", "Show the current photos in Finder"),

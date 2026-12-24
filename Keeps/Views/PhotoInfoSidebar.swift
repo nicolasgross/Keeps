@@ -12,7 +12,7 @@ struct PhotoInfoSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Photo Info")
+                Text(isVideo ? "Video Info" : "Photo Info")
                     .font(.headline)
                 Spacer()
                 if metadata == nil {
@@ -29,7 +29,10 @@ struct PhotoInfoSidebar: View {
                 VStack(alignment: .leading, spacing: 18) {
                     fileSection
                     imageSection
-                    exposureSection
+                    // Exposure settings never apply to videos.
+                    if !isVideo {
+                        exposureSection
+                    }
                     locationSection
                 }
                 .padding(16)
@@ -58,15 +61,26 @@ struct PhotoInfoSidebar: View {
             infoRow("Format", file?.formatDisplayName)
             infoRow("Size", file?.formattedSize)
             infoRow("Dimensions", metadata.flatMap(dimensionsText))
+            if isVideo {
+                infoRow("Duration", metadata?.duration.map(durationText))
+                infoRow("Frame rate", metadata?.frameRate.map { "\(numberText($0, maxDecimals: 2)) fps" })
+                infoRow("Codec", metadata?.codec)
+            }
             infoRow("Captured", capturedText)
         }
+    }
+
+    private var isVideo: Bool {
+        shot.video != nil
     }
 
     private var imageSection: some View {
         infoSection("Camera") {
             infoRow("Camera", metadata.flatMap(cameraText))
-            infoRow("Lens", metadata?.lensModel)
-            infoRow("Software", metadata?.software)
+            if !isVideo {
+                infoRow("Lens", metadata?.lensModel)
+                infoRow("Software", metadata?.software)
+            }
         }
     }
 
@@ -182,6 +196,11 @@ struct PhotoInfoSidebar: View {
             return nil
         }
         return "\(width) × \(height) px"
+    }
+
+    private func durationText(_ seconds: Double) -> String {
+        let duration = Duration.seconds(seconds.rounded())
+        return duration.formatted(.time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond))
     }
 
     private func cameraText(_ metadata: PhotoMetadata) -> String? {
