@@ -19,6 +19,7 @@ struct GalleryModelTests {
         #expect(model.sortAscending)
         #expect(model.thumbnailSize == 225)
         #expect(model.thumbnailFormat == .jpeg)
+        #expect(!model.isSidebarHidden)
         #expect(model.folderSources.isEmpty)
 
         let folder = URL(fileURLWithPath: "/tmp/Some Folder", isDirectory: true)
@@ -29,6 +30,7 @@ struct GalleryModelTests {
         model.sortAscending = false
         model.thumbnailSize = 300
         model.thumbnailFormat = .raw
+        model.isSidebarHidden = true
         model.folderSources = [folder]
 
         let reloaded = GalleryModel(defaults: defaults)
@@ -39,6 +41,7 @@ struct GalleryModelTests {
         #expect(!reloaded.sortAscending)
         #expect(reloaded.thumbnailSize == 300)
         #expect(reloaded.thumbnailFormat == .raw)
+        #expect(reloaded.isSidebarHidden)
         #expect(reloaded.folderSources == [folder])
     }
 

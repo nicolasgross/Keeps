@@ -13,7 +13,6 @@ struct ContentView: View {
     @Environment(\.undoManager) private var undoManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showThumbnailSize = false
-    @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
     /// Hides the sidebar while the viewer is open.
     @State private var isSidebarHiddenByViewer = false
     /// True while the sidebar slides out for the viewer or back in after it.
@@ -27,7 +26,7 @@ struct ContentView: View {
     /// the viewer closes, and showing it closes the viewer.
     private var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(
-            get: { isSidebarHiddenByViewer ? .detailOnly : columnVisibility },
+            get: { isSidebarHiddenByViewer || model.isSidebarHidden ? .detailOnly : .all },
             set: { visibility in
                 // The split view sets this at the end of every slide, also of
                 // those the user didn't start.
@@ -35,9 +34,9 @@ struct ContentView: View {
                     isSidebarSliding = false
                     updateSidebarForViewer()
                 } else if model.openShotID == nil {
-                    columnVisibility = visibility
+                    model.isSidebarHidden = visibility == .detailOnly
                 } else if visibility != .detailOnly {
-                    columnVisibility = visibility
+                    model.isSidebarHidden = false
                     isSidebarHiddenByViewer = false
                     model.sendViewerCommand(.close)
                 }
@@ -164,7 +163,7 @@ struct ContentView: View {
         let isViewing = model.openShotID != nil
         if isSidebarHiddenByViewer != isViewing {
             // A sidebar the user has hidden stays where it is.
-            isSidebarSliding = columnVisibility != .detailOnly
+            isSidebarSliding = !model.isSidebarHidden
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
                 isSidebarHiddenByViewer = isViewing
             }

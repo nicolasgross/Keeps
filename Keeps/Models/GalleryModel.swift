@@ -15,6 +15,7 @@ final class GalleryModel {
         static let sortAscending = "sortAscending"
         static let thumbnailSize = "thumbnailSize"
         static let thumbnailFormat = "thumbnailFormat"
+        static let isSidebarHidden = "isSidebarHidden"
     }
 
     /// User defaults backing persisted settings; injectable for tests.
@@ -111,6 +112,13 @@ final class GalleryModel {
     /// Shot open in the viewer, in either grid. Cleared when the card or
     /// folder changes; a refresh keeps it open.
     var openShotID: Shot.ID?
+    /// Whether the user has hidden the sidebar. Persisted across launches,
+    /// because macOS also restores a sidebar that only the viewer had hidden.
+    var isSidebarHidden = false {
+        didSet {
+            defaults.set(isSidebarHidden, forKey: DefaultsKey.isSidebarHidden)
+        }
+    }
     /// Whether the viewer shows the photo info sidebar.
     var showsPhotoInfo = false
 
@@ -227,6 +235,7 @@ final class GalleryModel {
            let mode = ImportMode(rawValue: stored) {
             defaultImportMode = mode
         }
+        isSidebarHidden = defaults.bool(forKey: DefaultsKey.isSidebarHidden)
         importsPairsSeparately = defaults.object(forKey: DefaultsKey.importsPairsSeparately) as? Bool ?? true
         if let storedAlbum = defaults.string(forKey: DefaultsKey.albumTitle) {
             albumTitle = storedAlbum
