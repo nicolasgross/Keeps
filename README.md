@@ -1,7 +1,7 @@
 <div align="center">
   <img src="Keeps/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" alt="Keeps app icon">
   <h1>Keeps</h1>
-  <p>Pick the best photos and videos from an SD card or folder and import only those into Apple Photos or copy to another folder.</p>
+  <p>Pick the best photos and videos from an SD card or folder and import only those into Apple Photos or copy them to another folder.</p>
 </div>
 
 ## How it works
