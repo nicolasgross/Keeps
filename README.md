@@ -22,7 +22,7 @@ Open a photo to zoom in, compare its RAW and JPEG or HEIF versions and look at E
 
 Your Keeps from all cards and folders come together in one place. Choose RAW, JPEG or HEIF, or both for each photo, then import them into an album in Apple Photos, including shared albums, or export them to a folder.
 
-![The Keeps screen with format checkboxes and the Import button](docs/3-keeps.png)
+![The Keeps screen with format checkboxes and the Import into Photos button](docs/3-keeps.png)
 
 Keyboard shortcuts are listed under Help > Keeps Help.
 
