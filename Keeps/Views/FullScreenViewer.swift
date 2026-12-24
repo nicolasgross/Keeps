@@ -102,6 +102,8 @@ struct FullScreenViewer: View {
                             .padding(.vertical, 4)
                             .background(.black.opacity(0.6), in: Capsule())
                             .padding(12)
+                            // Above the player's controls, which can span the whole width.
+                            .padding(.bottom, isVideo ? 52 : 0)
                             .accessibilityLabel("\(isVideo ? "Video" : "Photo") \(index + 1) of \(shots.count)")
                     }
                     .onAppear {

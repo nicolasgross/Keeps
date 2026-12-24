@@ -16,7 +16,8 @@ struct VideoPlayerView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> UnfocusablePlayerView {
         let view = UnfocusablePlayerView()
-        view.controlsStyle = .floating
+        // The floating controls sit higher up and cannot be placed.
+        view.controlsStyle = .inline
         // Live Text on paused frames would take clicks and add its own buttons.
         view.allowsVideoFrameAnalysis = false
         view.player = player
