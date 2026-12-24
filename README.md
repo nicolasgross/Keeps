@@ -16,7 +16,7 @@ Insert an SD card or add a folder, and mark the photos you want to keep with a h
 
 Open a photo to zoom in, compare its RAW and JPEG/HEIF versions and look at EXIF data. Choose to import RAW and/or JPEG/HEIF.
 
-![A photo filling the window, with its format choices below](docs/2-viewer.png)
+![An open photo with its format choices below and its EXIF data and location on the right](docs/2-viewer.png)
 
 ### 3. Import your Keeps
 
