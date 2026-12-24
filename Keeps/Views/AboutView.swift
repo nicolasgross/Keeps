@@ -30,7 +30,7 @@ struct AboutView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            Text("Licensed under the GNU General Public License v3.0 (GPLv3)")
+            Text("Licensed under the GNU GPLv3")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
