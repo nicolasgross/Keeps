@@ -25,6 +25,42 @@ struct EmbeddedPreviewTests {
         return data as Data
     }
 
+    /// A picture with another one stored in it as its EXIF thumbnail.
+    private func embed(_ thumbnail: Data, in picture: Data) -> Data {
+        func bytes(_ value: Int, _ count: Int) -> Data {
+            Data((0..<count).map { UInt8(value >> ($0 * 8) & 0xFF) })
+        }
+        // An empty first directory, then one with the thumbnail's compression
+        // (JPEG), position and length.
+        var exif = Data("Exif\0\0II".utf8) + bytes(42, 2) + bytes(8, 4) + bytes(0, 2) + bytes(14, 4)
+        exif += bytes(3, 2)
+        for (tag, value) in [(0x103, 6), (0x201, 56), (0x202, thumbnail.count)] {
+            exif += bytes(tag, 2) + bytes(4, 2) + bytes(1, 4) + bytes(value, 4)
+        }
+        exif += bytes(0, 4) + thumbnail
+        let length = exif.count + 2
+        return picture.prefix(2) + Data([0xFF, 0xE1, UInt8(length >> 8), UInt8(length & 0xFF)])
+            + exif + picture.dropFirst(2)
+    }
+
+    @Test func usesStoredPreviewOnlyIfLargeEnough() throws {
+        let folder = try TestSupport.makeTemporaryDirectory("StoredPreview")
+        defer { TestSupport.remove(folder) }
+        let picture = try makeJPEG(width: 1200, height: 800, embedThumbnail: false)
+        // Recognizable by its shape.
+        let large = try makeJPEG(width: 600, height: 600, embedThumbnail: false)
+        let small = try makeJPEG(width: 160, height: 160, embedThumbnail: false)
+        func preview(storing thumbnail: Data) throws -> CGImage? {
+            let url = folder.appendingPathComponent("A.RW2")
+            try embed(thumbnail, in: picture).write(to: url)
+            return ThumbnailService.storedPreview(in: PhotoFile(url: url, kind: .raw, fileSize: nil), pixelSize: 480)
+        }
+
+        let stored = try #require(try preview(storing: large))
+        #expect(stored.width == 480 && stored.height == 480)
+        #expect(try preview(storing: small) == nil)
+    }
+
     @Test func findsWholePreviewDespiteNestedThumbnail() throws {
         let small = try makeJPEG(width: 160, height: 120, embedThumbnail: false)
         let preview = try makeJPEG(width: 1200, height: 800, embedThumbnail: true)

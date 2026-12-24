@@ -283,7 +283,11 @@ nonisolated enum ThumbnailService {
             return image(from: cached)
         }
 
-        guard let decoded = decode(file: file, maxPixelSize: kind.maxPixelSize) else {
+        // Developing a whole RAW file for each thumbnail is slow and takes
+        // gigabytes of memory.
+        let stored = kind == .thumbnail && file.kind == .raw
+            ? storedPreview(in: file, pixelSize: kind.maxPixelSize) : nil
+        guard let decoded = stored ?? decode(file: file, maxPixelSize: kind.maxPixelSize) else {
             return nil
         }
         writeJPEG(decoded, to: cacheURL)
@@ -366,17 +370,10 @@ nonisolated enum ThumbnailService {
     }
 
     static func decode(file: PhotoFile, maxPixelSize: Int) -> CGImage? {
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-        ]
-
         // Try native decoding first — macOS ImageIO supports JPEG and,
         // via CoreRAW, many camera RAW formats.
         if let source = CGImageSourceCreateWithURL(file.url as CFURL, nil),
-           let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+           let cgImage = downsample(source, maxPixelSize: maxPixelSize, fromFullImage: true) {
             return cgImage
         }
 
@@ -388,7 +385,25 @@ nonisolated enum ThumbnailService {
         guard let source = CGImageSourceCreateWithURL(embedded as CFURL, nil) else {
             return nil
         }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        return downsample(source, maxPixelSize: maxPixelSize, fromFullImage: true)
+    }
+
+    /// The preview the camera stored in a file, scaled down to `pixelSize`, or
+    /// nil if there is none of at least that size.
+    static func storedPreview(in file: PhotoFile, pixelSize: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(file.url as CFURL, nil),
+              let preview = downsample(source, maxPixelSize: pixelSize, fromFullImage: false),
+              max(preview.width, preview.height) >= pixelSize else { return nil }
+        return preview
+    }
+
+    private static func downsample(_ source: CGImageSource, maxPixelSize: Int, fromFullImage: Bool) -> CGImage? {
+        CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: fromFullImage,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary)
     }
 
     /// Writes the largest JPEG embedded in a RAW file to a temporary file.
