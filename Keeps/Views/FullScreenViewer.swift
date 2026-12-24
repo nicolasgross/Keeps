@@ -192,7 +192,11 @@ struct FullScreenViewer: View {
         .onChange(of: currentFile) {
             releaseVideo()
         }
-        .onDisappear(perform: releaseVideo)
+        .onDisappear {
+            releaseVideo()
+            // SwiftUI can keep the state of a closed view.
+            fullSizeSurfaces = [:]
+        }
         .onChange(of: model.viewerRequest?.id) {
             guard let command = model.viewerRequest?.command else { return }
             perform(command)

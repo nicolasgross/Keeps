@@ -14,6 +14,10 @@ struct FullSizeImageView: NSViewRepresentable {
     func updateNSView(_ view: SurfaceView, context: Context) {
         view.layer?.contents = surface
     }
+
+    static func dismantleNSView(_ view: SurfaceView, coordinator: ()) {
+        view.layer?.contents = nil
+    }
 }
 
 final class SurfaceView: NSView {
