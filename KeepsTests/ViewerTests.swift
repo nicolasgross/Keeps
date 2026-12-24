@@ -142,6 +142,40 @@ struct ViewerTests {
         #expect(window.frame.width == width)
     }
 
+    @Test func bottomBarKeepsItsHeightInTheSmallestWindow() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        // The second name is too long for the bar.
+        for name in ["DSC04230", String(repeating: "Long name ", count: 12)] {
+            for type in ["JPG", "ARW"] {
+                _ = try TestSupport.writeFile(at: folder.appendingPathComponent("\(name).\(type)"))
+            }
+        }
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 2 })
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        window.setContentSize(NSSize(width: FullScreenViewer.minWidth, height: 600))
+
+        var heights: Set<CGFloat> = []
+        for shot in model.sortedShots {
+            model.openShotID = shot.id
+            for showsInfo in [false, true] {
+                model.showsPhotoInfo = showsInfo
+                try? await Task.sleep(for: .milliseconds(600))
+                // The format picker is centered in the bar, above the path.
+                let picker = try #require(window.contentView?.firstSubview(of: NSSegmentedControl.self))
+                heights.insert(picker.convert(picker.bounds, to: nil).midY.rounded())
+            }
+        }
+        #expect(heights.count == 1)
+        model.openShotID = nil
+        await settle()
+    }
+
     @Test func playerIsTransparentUntilItsFirstFrame() async throws {
         let folder = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.remove(folder) }

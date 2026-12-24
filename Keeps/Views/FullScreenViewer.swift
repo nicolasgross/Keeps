@@ -394,13 +394,10 @@ struct FullScreenViewer: View {
     /// file path as a selectable status line beneath them.
     private var bottomBar: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-                pickButton
-                infoBlock
-
-                Spacer(minLength: 12)
-
-                controls
+            // Beside the info sidebar, a small window has no room for labels.
+            ViewThatFits(in: .horizontal) {
+                bottomBarContent(showsLabels: true)
+                bottomBarContent(showsLabels: false)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -413,6 +410,17 @@ struct FullScreenViewer: View {
         .background(.bar)
         .overlay(alignment: .top) {
             Divider()
+        }
+    }
+
+    private func bottomBarContent(showsLabels: Bool) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            pickButton
+            infoBlock
+
+            Spacer(minLength: 12)
+
+            controls(showsLabels: showsLabels)
         }
     }
 
@@ -483,25 +491,27 @@ struct FullScreenViewer: View {
     /// Preview variant and import format are separate choices, so they get
     /// distinct controls and are only shown when the shot has both formats.
     @ViewBuilder
-    private var controls: some View {
+    private func controls(showsLabels: Bool) -> some View {
         if currentShot.hasBoth {
             HStack(spacing: 12) {
-                viewControl
+                viewControl(showsLabel: showsLabels)
 
                 Divider()
                     .frame(height: 20)
 
-                importControl
+                importControl(showsLabel: showsLabels)
             }
         }
     }
 
     /// Lightweight toggle showing which file is currently previewed.
-    private var viewControl: some View {
+    private func viewControl(showsLabel: Bool) -> some View {
         HStack(spacing: 8) {
-            Text("View")
-                .font(.body)
-                .foregroundStyle(.secondary)
+            if showsLabel {
+                Text("View")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
 
             Button {
                 toggleVariant()
@@ -523,11 +533,13 @@ struct FullScreenViewer: View {
     }
 
     /// Segmented import format picker, replacing the old text menu.
-    private var importControl: some View {
+    private func importControl(showsLabel: Bool) -> some View {
         HStack(spacing: 8) {
-            Text("Import format")
-                .font(.body)
-                .foregroundStyle(.secondary)
+            if showsLabel {
+                Text("Import format")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
 
             Picker("Import format", selection: importModeSelection) {
                 ForEach(currentShot.availableModes) { mode in
