@@ -427,6 +427,10 @@ struct KeepsViewCommands: Commands {
                 .pickerStyle(.inline)
             }
             .disabled(isViewerOpen || model.showingSelectedPhotos)
+
+            MediaFilterPicker(model: model)
+                .pickerStyle(.menu)
+                .disabled(isViewerOpen || model.showingSelectedPhotos)
         }
 
         CommandGroup(after: .toolbar) {

@@ -8,7 +8,7 @@
 
 ### 1. Browse
 
-Insert an SD card or add a folder, and mark the photos you want to keep with a heart. RAW and JPEG or HEIF files of the same photo appear as one. Keeps supports JPEG, HEIF and RAW photos and MOV, MP4 and M4V videos.
+Insert an SD card or add a folder, and mark the photos you want to keep with a heart. RAW and JPEG or HEIF files of the same photo appear as one. Keeps supports JPEG, HEIF and RAW photos and MOV, MP4 and M4V videos. You can filter the thumbnails to show only photos or only videos.
 
 ![Thumbnails of a folder, five photos marked with a heart](docs/1-browse.png)
 

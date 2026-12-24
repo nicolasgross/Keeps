@@ -287,6 +287,77 @@ struct GalleryModelTests {
         #expect(model.sortedShots.map(\.baseName) == ["B", "C", "A"])
     }
 
+    @Test func mediaFilterDefaultsToAllAndIsNotPersisted() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        #expect(model.mediaFilter == .all)
+
+        model.mediaFilter = .videos
+        #expect(GalleryModel(defaults: defaults).mediaFilter == .all)
+    }
+
+    @Test func mediaFilterLimitsTheSortedShots() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        model.shots = [
+            TestSupport.makeShot(baseName: "C"),
+            TestSupport.makeVideoShot(baseName: "D"),
+            TestSupport.makeShot(baseName: "A"),
+            TestSupport.makeVideoShot(baseName: "B"),
+        ]
+        #expect(model.sortedShots.map(\.baseName) == ["A", "B", "C", "D"])
+
+        model.mediaFilter = .photos
+        #expect(model.sortedShots.map(\.baseName) == ["A", "C"])
+
+        model.mediaFilter = .videos
+        #expect(model.sortedShots.map(\.baseName) == ["B", "D"])
+        model.sortAscending = false
+        #expect(model.sortedShots.map(\.baseName) == ["D", "B"])
+
+        model.mediaFilter = .all
+        #expect(model.sortedShots.map(\.baseName) == ["D", "C", "B", "A"])
+    }
+
+    @Test func mediaFilterPrunesTheSelectionButKeepsThePicks() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        for name in ["A.JPG", "B.MOV", "C.JPG"] {
+            _ = try TestSupport.writeFile(at: folder.appendingPathComponent(name))
+        }
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        let scanned = await TestSupport.waitUntil { !model.isScanning && model.shots.count == 3 }
+        #expect(scanned)
+        let shots = model.sortedShots
+        for shot in shots { model.togglePick(shot) }
+        model.selectGalleryShot(shots[1])
+        model.toggleGallerySelection(shots[2])
+        model.toggleGallerySelection(shots[0])
+
+        model.mediaFilter = .photos
+        #expect(model.gallerySelectedShotIDs == [shots[0].id, shots[2].id])
+        #expect(model.commandShots.map(\.id) == [shots[0].id, shots[2].id])
+        #expect(model.pickedCount == 3)
+        #expect(model.pickedShotList.map(\.id) == shots.map(\.id))
+
+        model.mediaFilter = .videos
+        #expect(model.gallerySelectedShotIDs.isEmpty)
+        #expect(model.galleryCurrentShotID == nil)
+        #expect(model.gallerySelectionAnchorID == nil)
+        model.selectAllGalleryShots()
+        #expect(model.gallerySelectedShotIDs == [shots[1].id])
+
+        // The Keeps screen is not filtered.
+        model.showingSelectedPhotos = true
+        #expect(model.visibleShots.map(\.id) == shots.map(\.id))
+        model.selectVolume(nil)
+    }
+
     @Test func cachedSortOrderIsStillObserved() async {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

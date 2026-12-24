@@ -67,6 +67,15 @@ final class GalleryModel {
         }
     }
 
+    /// Which shots the gallery shows. Not persisted, so that a forgotten
+    /// filter never hides files after a relaunch.
+    var mediaFilter: MediaFilter = .all {
+        didSet {
+            sortedShotsCache = nil
+            pruneGallerySelection()
+        }
+    }
+
     /// Supported range for the gallery thumbnail width, in points.
     static let thumbnailSizeRange: ClosedRange<Double> = 100...400
 
@@ -245,26 +254,29 @@ final class GalleryModel {
         }
     }
 
-    /// Shots in the current sort order and direction. Shots whose date
-    /// has not loaded yet always fall to the end, regardless of direction.
+    /// Shots that pass the media filter, in the current sort order and
+    /// direction. Shots whose date has not loaded yet always fall to the end,
+    /// regardless of direction.
     var sortedShots: [Shot] {
         // Read every input even on a cache hit: observation only tracks what
         // is read, and SwiftUI views would otherwise stop updating.
         let shots = shots
+        let filter = mediaFilter
         let asc = sortAscending
         let order = sortOrder
         let dates = order == .date ? shotDates : [:]
         if let sortedShotsCache { return sortedShotsCache }
 
+        let filtered = shots.filter(filter.includes)
         let sorted: [Shot]
         switch order {
         case .name:
-            sorted = shots.sorted { a, b in
+            sorted = filtered.sorted { a, b in
                 asc ? a.baseName < b.baseName : a.baseName > b.baseName
             }
         case .date:
             // Look up each date once; hashing shot IDs is the expensive part.
-            let dated = shots.map { (shot: $0, date: dates[$0.id]) }
+            let dated = filtered.map { (shot: $0, date: dates[$0.id]) }
             sorted = dated.sorted { a, b in
                 switch (a.date, b.date) {
                 case let (x?, y?):
@@ -284,7 +296,7 @@ final class GalleryModel {
     }
 
     /// The list on screen, which gallery selection and menu commands act on:
-    /// the picks on the Selected Photos screen, else the sorted gallery.
+    /// the picks on the Selected Photos screen, else the filtered, sorted gallery.
     var visibleShots: [Shot] {
         showingSelectedPhotos ? pickedShotList : sortedShots
     }

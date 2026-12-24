@@ -192,6 +192,31 @@ nonisolated enum SortOrder: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which shots the gallery shows.
+nonisolated enum MediaFilter: String, CaseIterable, Identifiable {
+    case all
+    case photos
+    case videos
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .all: "Photos and Videos"
+        case .photos: "Photos Only"
+        case .videos: "Videos Only"
+        }
+    }
+
+    func includes(_ shot: Shot) -> Bool {
+        switch self {
+        case .all: true
+        case .photos: shot.video == nil
+        case .videos: shot.video != nil
+        }
+    }
+}
+
 /// Which file to use for thumbnails when a shot has both JPEG (or HEIF) and RAW.
 nonisolated enum ThumbnailFormat: String, CaseIterable, Identifiable {
     case jpeg

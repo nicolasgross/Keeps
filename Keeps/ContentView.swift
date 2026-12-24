@@ -48,10 +48,13 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: model.statusNotice)
         .toolbar {
-            // Right-side order: refresh, sort, thumbnail size. Settings lives
+            // Right-side order: refresh, filter, sort, thumbnail size. Settings lives
             // in the standard app menu Settings… window (⌘,).
             ToolbarItem(placement: .primaryAction) {
                 refreshButton
+            }
+            ToolbarItem(placement: .primaryAction) {
+                filterMenu
             }
             ToolbarItem(placement: .primaryAction) {
                 sortMenu
@@ -411,6 +414,26 @@ struct ContentView: View {
         .disabled(
             model.selectedVolume == nil || model.isScanning || model.isRefreshing
         )
+    }
+
+    // MARK: Filter
+
+    /// Toolbar menu for the shots the gallery shows. The filled icon marks
+    /// an active filter.
+    private var filterMenu: some View {
+        Menu {
+            MediaFilterPicker(model: model)
+                .pickerStyle(.inline)
+        } label: {
+            Label(
+                "Filter",
+                systemImage: model.mediaFilter == .all
+                    ? "line.3.horizontal.decrease.circle"
+                    : "line.3.horizontal.decrease.circle.fill"
+            )
+        }
+        .help("Show photos, videos, or both")
+        .disabled(model.showingSelectedPhotos)
     }
 
     // MARK: Sort

@@ -30,7 +30,9 @@ struct GalleryView: View {
     var body: some View {
         let shots = model.sortedShots
         Group {
-            if shots.isEmpty {
+            if shots.isEmpty, !model.shots.isEmpty {
+                filteredOutView
+            } else if shots.isEmpty {
                 ContentUnavailableView(
                     "No Photos or Videos Found",
                     systemImage: "photo.on.rectangle.angled",
@@ -49,9 +51,31 @@ struct GalleryView: View {
         }
     }
 
+    /// Shown when the source has shots but the media filter hides all of them.
+    private var filteredOutView: some View {
+        let kind = model.mediaFilter == .videos ? "Videos" : "Photos"
+        return ContentUnavailableView {
+            Label("No \(kind)", systemImage: "line.3.horizontal.decrease.circle")
+        } description: {
+            Text("There are no \(kind.lowercased()) in “\(locationName)”.")
+        } actions: {
+            Button("Show \(MediaFilter.all.displayName)") {
+                model.mediaFilter = .all
+                // Once the grid is back, so the keyboard works right away.
+                Task { @MainActor in
+                    isGalleryFocused = true
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var locationName: String {
+        model.selectedVolume?.lastPathComponent ?? "this location"
+    }
+
     private var emptyDescription: String {
-        let location = model.selectedVolume?.lastPathComponent ?? "this location"
-        let message = "No supported photos or videos were found in “\(location)”."
+        let message = "No supported photos or videos were found in “\(locationName)”."
         return [message, model.scanWarning].compactMap { $0 }.joined(separator: "\n")
     }
 
@@ -213,6 +237,19 @@ struct GalleryView: View {
             parts.append(date.formatted(date: .abbreviated, time: .shortened))
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// Choice of the shots the gallery shows, for the toolbar and the View menu.
+struct MediaFilterPicker: View {
+    let model: GalleryModel
+
+    var body: some View {
+        Picker("Show", selection: Bindable(model).mediaFilter) {
+            ForEach(MediaFilter.allCases) { filter in
+                Text(filter.displayName).tag(filter)
+            }
+        }
     }
 }
 
