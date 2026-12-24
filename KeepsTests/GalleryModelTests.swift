@@ -20,7 +20,7 @@ struct GalleryModelTests {
         #expect(model.thumbnailFormat == .jpeg)
         #expect(model.folderSources.isEmpty)
 
-        let folder = URL(fileURLWithPath: "/tmp/Some Folder")
+        let folder = URL(fileURLWithPath: "/tmp/Some Folder", isDirectory: true)
         model.defaultImportMode = .rawOnly
         model.albumTitle = "Trips"
         model.sortOrder = .date

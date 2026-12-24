@@ -69,6 +69,19 @@ nonisolated enum CardScanner {
             }
     }
 
+    /// The file at `url` with its size and date, or nil when it is not a photo.
+    static func photoFile(at url: URL) -> PhotoFile? {
+        let ext = url.pathExtension.lowercased()
+        guard PhotoFile.photoExtensions.contains(ext) else { return nil }
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        return PhotoFile(
+            url: url,
+            kind: PhotoFile.jpegExtensions.contains(ext) ? .jpeg : .raw,
+            fileSize: values?.fileSize.map { Int64($0) },
+            modificationDate: values?.contentModificationDate
+        )
+    }
+
     /// Recursively collects JPEG and RAW photo files on a volume, throwing
     /// a descriptive error when the volume is missing or cannot be read.
     /// Subfolders without read permission are skipped and reported. Any other
@@ -107,16 +120,9 @@ nonisolated enum CardScanner {
 
         for case let url as URL in enumerator {
             if Task.isCancelled { break }
-            let ext = url.pathExtension.lowercased()
-            guard PhotoFile.photoExtensions.contains(ext) else { continue }
-            let kind: PhotoFile.Kind = PhotoFile.jpegExtensions.contains(ext) ? .jpeg : .raw
-            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            result.files.append(PhotoFile(
-                url: url,
-                kind: kind,
-                fileSize: values?.fileSize.map { Int64($0) },
-                modificationDate: values?.contentModificationDate
-            ))
+            if let file = photoFile(at: url) {
+                result.files.append(file)
+            }
         }
 
         if let enumerationError {

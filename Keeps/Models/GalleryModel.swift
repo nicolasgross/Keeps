@@ -142,17 +142,36 @@ final class GalleryModel {
     private var datesTask: Task<Void, Never>?
     private static let maxConcurrentDateReads = 4
 
-    /// Every shot scanned this session, across all cards and folders,
+    /// Every shot scanned or restored this session, across all cards and folders,
     /// so selections from other locations stay available when switching.
     private var knownShots: [Shot.ID: Shot] = [:]
 
-    // MARK: Curation state (per session, never written to the card)
+    // MARK: Curation state (saved on the Mac, never written to the card)
 
     /// Shots marked with a heart, across all scanned locations.
-    var pickedShots: Set<Shot.ID> = []
+    var pickedShots: Set<Shot.ID> = [] {
+        didSet { scheduleKeepsSave() }
+    }
 
     /// Per-shot import mode overrides; shots without an entry use the default.
-    var modeOverrides: [Shot.ID: ImportMode] = [:]
+    var modeOverrides: [Shot.ID: ImportMode] = [:] {
+        didSet { scheduleKeepsSave() }
+    }
+
+    // MARK: Saved Keeps
+
+    /// Nil when Keeps are not persisted.
+    private let keepsStore: KeepsStore?
+    /// Contents of the store file.
+    @ObservationIgnored private var savedKeeps: KeepsStore.Content = [:]
+    /// Sources whose saved Keeps are in `pickedShots`. Only their entries are
+    /// ever rewritten, so a source that is not available never loses its entry.
+    @ObservationIgnored private var loadedSources: Set<URL> = []
+    /// Sources being checked right now, with the key being restored.
+    @ObservationIgnored private var restoringSources: [URL: String] = [:]
+    /// Keys of the mounted cards; they can't be read after ejecting.
+    @ObservationIgnored private var volumeKeys: [URL: String] = [:]
+    @ObservationIgnored private var keepsSaveTask: Task<Void, Never>?
 
     // MARK: Gallery selection (session UI state)
 
@@ -183,8 +202,9 @@ final class GalleryModel {
     /// True while an import or export is running.
     var isTransferring: Bool { isImporting || isExporting }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, keepsStore: KeepsStore? = nil) {
         self.defaults = defaults
+        self.keepsStore = keepsStore
         if let stored = defaults.string(forKey: DefaultsKey.defaultImportMode),
            let mode = ImportMode(rawValue: stored) {
             defaultImportMode = mode
@@ -193,7 +213,9 @@ final class GalleryModel {
             albumTitle = storedAlbum
         }
         let paths = defaults.stringArray(forKey: DefaultsKey.folderSources) ?? []
-        folderSources = paths.map { URL(fileURLWithPath: $0) }
+        // Without `isDirectory`, the URL of a card that is not mounted now
+        // would not equal the volume URL it gets later.
+        folderSources = paths.map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let stored = defaults.string(forKey: DefaultsKey.sortOrder),
            let order = SortOrder(rawValue: stored) {
             sortOrder = order
@@ -205,6 +227,11 @@ final class GalleryModel {
         if let storedFormat = defaults.string(forKey: DefaultsKey.thumbnailFormat),
            let format = ThumbnailFormat(rawValue: storedFormat) {
             thumbnailFormat = format
+        }
+        let cutoff = Date.now.addingTimeInterval(-KeepsStore.retention)
+        let folderKeys = Set(folderSources.map(KeepsStore.folderKey))
+        savedKeeps = (keepsStore?.load() ?? [:]).filter {
+            $0.value.lastSeen >= cutoff || folderKeys.contains($0.key)
         }
     }
 
@@ -276,13 +303,17 @@ final class GalleryModel {
         return !exists || !isDirectory.boolValue
     }
 
-    /// Removes a folder source with its picks and overrides. Undo puts it back.
+    /// Removes a folder source with its picks and overrides, also the saved
+    /// ones. Undo puts it back.
     func removeFolderSource(_ url: URL) {
         let index = folderSources.firstIndex(of: url)
         let previousOrder = showingSelectedPhotos ? visibleShots : []
         let savedPicks = pickedShots.filter { $0.source == url }
         let savedOverrides = modeOverrides.filter { $0.key.source == url }
+        let key = sourceKey(for: url)
+        let savedEntry = savedKeeps[key]
 
+        savedKeeps[key] = nil
         if let index {
             folderSources.remove(at: index)
         }
@@ -295,7 +326,9 @@ final class GalleryModel {
         // A URL that was never a folder source has nothing to put back.
         guard let index else { return }
         undoManager?.registerUndo(withTarget: self) { model in
-            model.restoreFolderSource(url, at: index, picks: savedPicks, overrides: savedOverrides)
+            model.restoreFolderSource(
+                url, at: index, picks: savedPicks, overrides: savedOverrides, savedEntry: savedEntry
+            )
         }
         undoManager?.setActionName("Remove Folder")
     }
@@ -305,12 +338,16 @@ final class GalleryModel {
         _ url: URL,
         at index: Int,
         picks: Set<Shot.ID>,
-        overrides: [Shot.ID: ImportMode]
+        overrides: [Shot.ID: ImportMode],
+        savedEntry: KeepsStore.SavedSource?
     ) {
         guard !folderSources.contains(url) else { return }
         folderSources.insert(url, at: min(index, folderSources.count))
+        savedKeeps[sourceKey(for: url)] = savedEntry
         pickedShots.formUnion(picks)
         modeOverrides.merge(overrides) { _, saved in saved }
+        // A folder that was never restored has no picks to put back yet.
+        restoreKeeps()
 
         undoManager?.registerUndo(withTarget: self) { model in
             model.removeFolderSource(url)
@@ -324,6 +361,139 @@ final class GalleryModel {
         // Unpicked shots can have overrides too. Leaving them behind would
         // apply them to a different card that has the same name.
         modeOverrides = modeOverrides.filter { !sources.contains($0.key.source) }
+    }
+
+    // MARK: Saving & restoring Keeps
+
+    private func sourceKey(for source: URL) -> String {
+        volumeKeys[source] ?? KeepsStore.folderKey(source)
+    }
+
+    /// Brings back the saved Keeps of every available source that has not been
+    /// restored yet. Safe to call at any time.
+    func restoreKeeps() {
+        guard keepsStore != nil else { return }
+        for source in volumes + folderSources + [selectedVolume].compactMap({ $0 }) {
+            let key = sourceKey(for: source)
+            guard !loadedSources.contains(source), restoringSources[source] != key else { continue }
+            guard let saved = savedKeeps[key] else {
+                loadedSources.insert(source)
+                continue
+            }
+            restoringSources[source] = key
+            Task { [weak self] in
+                // Off the main thread: an unreachable folder can take long to fail.
+                let restored = await runInBackground(priority: .userInitiated) {
+                    KeepsStore.shots(from: saved, in: source)
+                }
+                self?.finishRestoring(source, key: key, restored: restored)
+            }
+        }
+    }
+
+    private func finishRestoring(
+        _ source: URL,
+        key: String,
+        restored: [(shot: Shot, mode: ImportMode?)]?
+    ) {
+        if restoringSources[source] == key {
+            restoringSources[source] = nil
+        }
+        // The source may have been removed or swapped in the meantime.
+        guard let restored,
+              volumes.contains(source) || folderSources.contains(source) || selectedVolume == source,
+              sourceKey(for: source) == key,
+              savedKeeps[key] != nil else { return }
+
+        // Anything scanned or chosen meanwhile is newer than what was saved.
+        for (shot, mode) in restored {
+            if knownShots[shot.id] == nil {
+                knownShots[shot.id] = shot
+            }
+            if let mode, modeOverrides[shot.id] == nil {
+                modeOverrides[shot.id] = mode
+            }
+        }
+        loadedSources.insert(source)
+        // Also saves, which refreshes `lastSeen` and drops shots that no longer match.
+        pickedShots.formUnion(restored.map(\.shot.id))
+        loadRestoredDates(for: restored.map(\.shot))
+    }
+
+    /// Reads capture dates one at a time. Not through `loadDates`, which
+    /// belongs to the selected source.
+    private func loadRestoredDates(for shots: [Shot]) {
+        Task { [weak self] in
+            for shot in shots {
+                guard let file = shot.thumbnailFile,
+                      let date = await MetadataService.captureDate(for: file) else { continue }
+                guard let self else { return }
+                if self.knownShots[shot.id] != nil {
+                    self.shotDates[shot.id] = date
+                }
+            }
+        }
+    }
+
+    /// What identifies a shot in the store.
+    struct SavedReference {
+        let key: String
+        let shot: KeepsStore.SavedShot
+    }
+
+    func savedReferences(for shots: [Shot]) -> [Shot.ID: SavedReference] {
+        Dictionary(uniqueKeysWithValues: shots.map { shot in
+            let saved = KeepsStore.savedShot(shot, mode: nil, rootPath: KeepsStore.rootPath(of: shot.source))
+            return (shot.id, SavedReference(key: sourceKey(for: shot.source), shot: saved))
+        })
+    }
+
+    /// Removes one shot from the saved entry of a source that is not loaded.
+    private func removeSavedShot(_ reference: SavedReference) {
+        guard var entry = savedKeeps[reference.key] else { return }
+        entry.shots.removeAll {
+            $0.folder == reference.shot.folder
+                && $0.baseName == reference.shot.baseName
+                && $0.variant == reference.shot.variant
+        }
+        savedKeeps[reference.key] = entry.shots.isEmpty ? nil : entry
+        scheduleKeepsSave()
+    }
+
+    /// Saves shortly, so that a burst of changes is written once.
+    private func scheduleKeepsSave() {
+        guard keepsStore != nil, keepsSaveTask == nil else { return }
+        keepsSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            self?.saveKeepsNow()
+        }
+    }
+
+    /// Writes pending changes to the Keeps file.
+    func saveKeepsNow() {
+        guard let keepsStore, let pending = keepsSaveTask else { return }
+        pending.cancel()
+        keepsSaveTask = nil
+
+        var roots: [URL: String] = [:]
+        for source in loadedSources {
+            savedKeeps[sourceKey(for: source)] = nil
+            roots[source] = KeepsStore.rootPath(of: source)
+        }
+        let now = Date.now
+        for id in pickedShots {
+            guard let root = roots[id.source], let shot = knownShots[id] else { continue }
+            let saved = KeepsStore.savedShot(shot, mode: modeOverrides[id], rootPath: root)
+            let key = sourceKey(for: id.source)
+            savedKeeps[key, default: KeepsStore.SavedSource(lastSeen: now, shots: [])].shots.append(saved)
+        }
+
+        do {
+            try keepsStore.save(savedKeeps)
+        } catch {
+            showStatusNotice("Couldn’t save your Keeps: \(error.localizedDescription)", kind: .warning)
+        }
     }
 
     // MARK: Volumes
@@ -343,22 +513,41 @@ final class GalleryModel {
 
     func refreshVolumes() {
         let newVolumes = CardScanner.candidateVolumes()
-        guard newVolumes != volumes else { return }
-        let ejectedVolumes = volumes.filter { !newVolumes.contains($0) }
-        volumes = newVolumes
+        let keys = Dictionary(uniqueKeysWithValues: newVolumes.map { ($0, KeepsStore.volumeKey($0)) })
+        updateVolumes(newVolumes, keys: keys)
+    }
 
-        // If the open card was ejected, reset the session
-        // (folder sources are not volumes and stay selectable).
-        if let selectedVolume,
-           !newVolumes.contains(selectedVolume),
-           !folderSources.contains(selectedVolume) {
+    /// Applies the mounted cards and their keys, then restores saved Keeps.
+    func updateVolumes(_ newVolumes: [URL], keys: [URL: String]) {
+        // Also when no card changed: drives holding folder sources are not
+        // candidate volumes.
+        defer { restoreKeeps() }
+        guard newVolumes != volumes || keys != volumeKeys else { return }
+        // A different card at the same path counts as ejected and inserted.
+        let swapped = volumes.filter { newVolumes.contains($0) && keys[$0] != volumeKeys[$0] }
+        let ejectedVolumes = volumes.filter { !newVolumes.contains($0) || swapped.contains($0) }
+        let insertedVolumes = newVolumes.filter { !volumes.contains($0) || swapped.contains($0) }
+        // Save while the ejected cards' picks and keys are still known.
+        if !ejectedVolumes.isEmpty {
+            saveKeepsNow()
+        }
+        loadedSources.subtract(ejectedVolumes + insertedVolumes)
+        volumes = newVolumes
+        volumeKeys = keys
+
+        // If the open card was ejected, reset the session, also when it is a
+        // folder source too: its shots are forgotten below.
+        if let selectedVolume, ejectedVolumes.contains(selectedVolume) {
             selectVolume(nil)
         }
 
-        // Picks from an ejected card or removed folder can no longer be imported.
+        // Picks from an ejected card can't be imported. They stay saved.
         if !ejectedVolumes.isEmpty {
             let previousOrder = showingSelectedPhotos ? visibleShots : []
             removePicks(from: ejectedVolumes)
+            // A later card at the same path must not inherit any of this.
+            knownShots = knownShots.filter { !ejectedVolumes.contains($0.key.source) }
+            shotDates = shotDates.filter { !ejectedVolumes.contains($0.key.source) }
             undoManager?.removeAllActions(withTarget: self)
             pruneGallerySelection(previousOrder: previousOrder)
         }
@@ -413,8 +602,8 @@ final class GalleryModel {
         }
     }
 
-    /// Unmounts and ejects a card. Its picks are removed once refreshVolumes
-    /// sees the card is gone.
+    /// Unmounts and ejects a card. Its picks leave the list once refreshVolumes
+    /// sees the card is gone, and come back when it is inserted again.
     func eject(_ volume: URL) {
         guard !isTransferring else { return }
         ejectConfirmation = nil
@@ -480,8 +669,11 @@ final class GalleryModel {
             for shot in grouped {
                 knownShots[shot.id] = shot
             }
-            reconcileSource(volume, with: grouped)
+            reconcileSource(volume, with: grouped, skippedFolders: scanned.skippedFolders)
             loadDates(for: grouped, source: volume)
+            restoreKeeps()
+            // File sizes and dates of saved shots may have changed.
+            scheduleKeepsSave()
         case .failure(let message):
             datesTask?.cancel()
             datesTask = nil
@@ -505,10 +697,14 @@ final class GalleryModel {
     }
 
     /// Drops picks, overrides and cached metadata for shots that no longer
-    /// exist in a re-scanned source.
-    private func reconcileSource(_ source: URL, with grouped: [Shot]) {
+    /// exist in a re-scanned source. Shots in skipped folders may still exist.
+    private func reconcileSource(_ source: URL, with grouped: [Shot], skippedFolders: [URL]) {
         let currentIDs = Set(grouped.map(\.id))
-        let staleIDs = knownShots.keys.filter { $0.source == source && !currentIDs.contains($0) }
+        let staleIDs = knownShots.keys.filter { id in
+            id.source == source && !currentIDs.contains(id) && !skippedFolders.contains {
+                KeepsStore.relativePath(of: id.folder, in: $0.path) != nil
+            }
+        }
         guard !staleIDs.isEmpty else { return }
         for id in staleIDs {
             knownShots[id] = nil
@@ -893,6 +1089,8 @@ final class GalleryModel {
         let requested = Dictionary(uniqueKeysWithValues: pickedShotList.map {
             ($0.id, filesToImport(from: [$0]))
         })
+        // Noted now, as the card may be gone when the import finishes.
+        let references = savedReferences(for: pickedShotList)
 
         isImporting = true
         importError = nil
@@ -915,7 +1113,7 @@ final class GalleryModel {
                     }
                 }
                 guard let self else { return }
-                self.finishImport(with: result, requested: requested)
+                self.finishImport(with: result, requested: requested, references: references)
             } catch is CancellationError {
                 self?.finishCancelledImport()
             } catch {
@@ -931,13 +1129,22 @@ final class GalleryModel {
 
     /// Unpicks shots whose requested files were all imported. Shots with a
     /// rejected or unattempted file stay picked. Mode overrides are kept.
-    func removeImportedPicks(_ importedURLs: Set<URL>, requested: [Shot.ID: [PhotoFile]]) {
+    /// `references` also reach the saved Keeps of a card pulled out meanwhile.
+    func removeImportedPicks(
+        _ importedURLs: Set<URL>,
+        requested: [Shot.ID: [PhotoFile]],
+        references: [Shot.ID: SavedReference] = [:]
+    ) {
         let previousOrder = showingSelectedPhotos ? visibleShots : []
         var removedAny = false
         for (id, files) in requested where !files.isEmpty {
-            if files.allSatisfy({ importedURLs.contains($0.url) }),
-               pickedShots.remove(id) != nil {
+            guard files.allSatisfy({ importedURLs.contains($0.url) }) else { continue }
+            if pickedShots.remove(id) != nil {
                 removedAny = true
+            }
+            if let reference = references[id],
+               !(loadedSources.contains(id.source) && sourceKey(for: id.source) == reference.key) {
+                removeSavedShot(reference)
             }
         }
         pruneGallerySelection(previousOrder: previousOrder)
@@ -946,10 +1153,14 @@ final class GalleryModel {
         undoManager?.removeAllActions(withTarget: self)
     }
 
-    private func finishImport(with result: PhotoImportResult, requested: [Shot.ID: [PhotoFile]]) {
+    private func finishImport(
+        with result: PhotoImportResult,
+        requested: [Shot.ID: [PhotoFile]],
+        references: [Shot.ID: SavedReference]
+    ) {
         isImporting = false
         importTask = nil
-        removeImportedPicks(result.importedURLs, requested: requested)
+        removeImportedPicks(result.importedURLs, requested: requested, references: references)
 
         if result.cancelled, result.albumError == nil {
             handleCancelledImport(result)

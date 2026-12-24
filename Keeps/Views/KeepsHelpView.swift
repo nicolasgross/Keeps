@@ -51,7 +51,7 @@ struct KeepsHelpView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Keeps")
                         .font(.subheadline.weight(.semibold))
-                    Text("Keeps are removed once their photos are imported. Otherwise, Keeps and per-photo import settings last until the app quits. If at least one Keep exists, the app asks for confirmation before quitting.")
+                    Text("Keeps are removed once their photos are imported. Otherwise, they are saved on this Mac with their import format, also after quitting. Keeps from a card come back when the card is inserted again, and are forgotten if it isn’t inserted for 90 days.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

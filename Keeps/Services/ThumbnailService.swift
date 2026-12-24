@@ -26,10 +26,8 @@ nonisolated enum ThumbnailService {
         }
     }
 
-    private static let cacheRoot: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("Keeps/Thumbnails", isDirectory: true)
-    }()
+    private static let cacheRoot = KeepsStore.supportDirectory
+        .appendingPathComponent("Thumbnails", isDirectory: true)
 
     /// Previous app name's cache location, removed when clearing the cache.
     private static let legacyCacheRoot: URL = {

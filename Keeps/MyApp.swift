@@ -2,7 +2,10 @@ import SwiftUI
 import AppKit
 
 @main struct MyApp: App {
-    @State private var model = GalleryModel()
+    /// Unit tests run inside the app, which must then leave the user's saved Keeps alone.
+    @State private var model = GalleryModel(
+        keepsStore: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil ? .standard : nil
+    )
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
@@ -35,7 +38,7 @@ import AppKit
     }
 }
 
-/// Confirms before quitting when a transfer is running or picks would be lost.
+/// Confirms before quitting when a transfer is running, and saves Keeps on quit.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: GalleryModel?
@@ -46,36 +49,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
-    /// The quit alert text, or nil when quitting loses nothing.
-    /// A running transfer takes priority over picks.
-    static func quitWarning(for model: GalleryModel) -> (title: String, message: String)? {
-        let picks = model.pickedCount
-        let picksLost = "Your Keeps and per-photo import settings will be lost too."
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.saveKeepsNow()
+    }
 
+    /// The quit alert text, or nil when quitting loses nothing.
+    static func quitWarning(for model: GalleryModel) -> (title: String, message: String)? {
         if model.isImporting {
-            let message = "Photos not yet imported will be left out. Photos already added to Photos may be missing from the album."
             return (
                 "Quit Keeps while importing?",
-                picks > 0 ? "\(message) \(picksLost)" : message
+                "Photos not yet imported will be left out. Photos already added to Photos may be missing from the album."
             )
         }
         if model.isExporting {
-            let message = "Files not yet copied will be left out, and the file being copied may be incomplete."
             return (
                 "Quit Keeps while exporting?",
-                picks > 0 ? "\(message) \(picksLost)" : message
+                "Files not yet copied will be left out, and the file being copied may be incomplete."
             )
         }
-        guard picks > 0 else { return nil }
-
-        let title = picks == 1
-            ? "Quit with 1 Keep?"
-            : "Quit with \(picks) Keeps?"
-        let keepSentence = picks == 1
-            ? "Your Keep is"
-            : "Your \(picks) Keeps are"
-        let message = "\(keepSentence) only stored for this session. If you quit now, your Keeps and per-photo import settings will be lost."
-        return (title, message)
+        return nil
     }
 
     func applicationShouldTerminate(

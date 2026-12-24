@@ -15,18 +15,7 @@ struct AppLifecycleTests {
         #expect(AppDelegate.quitWarning(for: model) == nil)
     }
 
-    @Test func quitWarningForOnePick() throws {
-        let (defaults, suiteName) = TestSupport.makeDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let model = GalleryModel(defaults: defaults)
-        model.pickedShots = [TestSupport.makeShot(baseName: "A").id]
-        let warning = try #require(AppDelegate.quitWarning(for: model))
-        #expect(warning.title == "Quit with 1 Keep?")
-        #expect(warning.message.hasPrefix("Your Keep is only stored for this session."))
-    }
-
-    @Test func quitWarningForSeveralPicks() throws {
+    @Test func quittingWithKeepsDoesNotWarn() {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
@@ -35,9 +24,7 @@ struct AppLifecycleTests {
             TestSupport.makeShot(baseName: "A").id,
             TestSupport.makeShot(baseName: "B").id
         ]
-        let warning = try #require(AppDelegate.quitWarning(for: model))
-        #expect(warning.title == "Quit with 2 Keeps?")
-        #expect(warning.message.hasPrefix("Your 2 Keeps are only stored for this session."))
+        #expect(AppDelegate.quitWarning(for: model) == nil)
     }
 
     @Test func quitWarningWhileImporting() throws {
@@ -64,18 +51,6 @@ struct AppLifecycleTests {
         #expect(warning.message.contains("Files not yet copied will be left out"))
         #expect(warning.message.contains("may be incomplete"))
         #expect(!warning.message.contains("Keeps"))
-    }
-
-    @Test func quitWarningWhileImportingWithPicksMentionsPicks() throws {
-        let (defaults, suiteName) = TestSupport.makeDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let model = GalleryModel(defaults: defaults)
-        model.isImporting = true
-        model.pickedShots = [TestSupport.makeShot(baseName: "A").id]
-        let warning = try #require(AppDelegate.quitWarning(for: model))
-        #expect(warning.title == "Quit Keeps while importing?")
-        #expect(warning.message.hasSuffix("Your Keeps and per-photo import settings will be lost too."))
     }
 
     // MARK: Menu rules

@@ -227,7 +227,7 @@ struct ContentView: View {
             titleVisibility: .visible,
             presenting: model.ejectConfirmation
         ) { volume in
-            Button("Eject", role: .destructive) {
+            Button("Eject") {
                 model.eject(volume)
             }
             Button("Cancel", role: .cancel) {}
@@ -254,9 +254,9 @@ struct ContentView: View {
     private func ejectMessage(for volume: URL) -> String {
         let count = model.pickedShots.filter { $0.source == volume }.count
         if count == 1 {
-            return "1 Keep from this card will be removed, because it can’t be imported without it."
+            return "1 Keep from this card leaves the list, because it can’t be imported without the card. It comes back when you insert the card again."
         }
-        return "\(count) Keeps from this card will be removed, because they can’t be imported without it."
+        return "\(count) Keeps from this card leave the list, because they can’t be imported without the card. They come back when you insert the card again."
     }
 
     /// Maps sidebar selection to either the overview or a card/folder source.
