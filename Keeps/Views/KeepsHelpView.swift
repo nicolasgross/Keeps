@@ -25,7 +25,7 @@ struct KeepsHelpView: View {
         ("X or ⌘I", "Show or hide photo info"),
         ("⌘[ / ⌘]", "Previous or next photo"),
         ("⌘+ / ⌘- / ⌘0", "Zoom in, zoom out, or zoom to fit"),
-        ("Double-click", "Toggle zoom"),
+        ("Double-click", "Zoom to 100% or back to fit"),
         ("Esc", "Close the viewer"),
     ]
 

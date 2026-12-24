@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CryptoKit
 import ImageIO
+import IOSurface
 import UniformTypeIdentifiers
 
 /// Generates and caches thumbnails and large previews for card photos and videos.
@@ -66,6 +67,48 @@ nonisolated enum ThumbnailService {
     /// Cached thumbnail suitable for the gallery grid.
     static func thumbnail(for file: PhotoFile) async -> NSImage? {
         await image(for: file, kind: .thumbnail)
+    }
+
+    /// The photo in its full resolution. Not cached, as it can take hundreds
+    /// of megabytes: the viewer keeps it only as long as it needs it.
+    static func fullSizeSurface(for file: PhotoFile) async -> IOSurface? {
+        await runInBackground(priority: Task.currentPriority) {
+            guard !Task.isCancelled,
+                  let image = decode(file: file, maxPixelSize: maxSurfaceSize),
+                  !Task.isCancelled else { return nil }
+            return surface(from: image)
+        }
+    }
+
+    /// The largest texture Macs can draw. Only panoramas are larger.
+    private static let maxSurfaceSize = 16384
+
+    private static func surface(from image: CGImage) -> IOSurface? {
+        // Grayscale pictures, for example, need another color space.
+        guard let colorSpace = image.colorSpace?.model == .rgb
+                ? image.colorSpace : CGColorSpace(name: CGColorSpace.sRGB),
+              let surface = IOSurface(properties: [
+                  .width: image.width,
+                  .height: image.height,
+                  .bytesPerElement: 4,
+                  .pixelFormat: kCVPixelFormatType_32BGRA,
+              ]) else { return nil }
+        surface.lock(options: [], seed: nil)
+        defer { surface.unlock(options: [], seed: nil) }
+        guard let context = CGContext(
+            data: surface.baseAddress,
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: surface.bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        if let properties = colorSpace.copyPropertyList() {
+            IOSurfaceSetValue(surface, kIOSurfaceColorSpace, properties)
+        }
+        return surface
     }
 
     /// Larger preview for the full-screen viewer.

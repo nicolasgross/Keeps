@@ -1,4 +1,5 @@
 import AVFoundation
+import IOSurface
 import SwiftUI
 
 /// Viewer for culling shots, shown over the gallery below the title bar.
@@ -22,13 +23,15 @@ struct FullScreenViewer: View {
     static let minWidth: CGFloat = 960
 
     private let imagePadding: CGFloat = 16
-    private let maxZoom: CGFloat = 8
-    private let doubleClickZoom: CGFloat = 2.5
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @State private var image: NSImage?
-    /// The shot `image` belongs to.
-    @State private var imageShotID: Shot.ID?
+    /// The file `image` belongs to.
+    @State private var imageFile: PhotoFile?
+    /// Full-resolution pictures of the open shot, so that switching between
+    /// its formats doesn't decode them again.
+    @State private var fullSizeSurfaces: [PhotoFile: IOSurface] = [:]
     @State private var isLoading = false
     @State private var variantKind: PhotoFile.Kind = .jpeg
     @State private var zoomScale: CGFloat = 1
@@ -183,6 +186,7 @@ struct FullScreenViewer: View {
             }
         }
         .onChange(of: currentShot.id) {
+            fullSizeSurfaces = [:]
             resetZoom()
         }
         .onChange(of: currentFile) {
@@ -224,7 +228,7 @@ struct FullScreenViewer: View {
             if currentFile.kind == .video {
                 await loadVideo(currentFile)
             } else {
-                await loadImage(currentFile)
+                await loadPhoto(currentFile)
             }
         }
         .task(id: metadataTaskKey) {
@@ -241,7 +245,29 @@ struct FullScreenViewer: View {
 
     // MARK: Image
 
-    private func loadImage(_ file: PhotoFile) async {
+    private var isImageOfCurrentShot: Bool {
+        imageFile.map(currentShot.files.contains) ?? false
+    }
+
+    /// The open picture in full resolution, once it is loaded.
+    private var fullSizeSurface: IOSurface? {
+        imageFile.flatMap { fullSizeSurfaces[$0] }
+    }
+
+    /// Shows the preview, which is often there immediately, and then the
+    /// photo in full resolution on top of it.
+    private func loadPhoto(_ file: PhotoFile) async {
+        await loadPreview(file)
+        guard image != nil, fullSizeSurfaces[file] == nil else { return }
+        // Not for photos that are only passed while browsing.
+        try? await Task.sleep(for: .milliseconds(100))
+        guard !Task.isCancelled,
+              let surface = await ThumbnailService.fullSizeSurface(for: file),
+              !Task.isCancelled else { return }
+        fullSizeSurfaces[file] = surface
+    }
+
+    private func loadPreview(_ file: PhotoFile) async {
         // Show recently viewed or prefetched images immediately.
         if let cached = ThumbnailService.cachedLargePreview(for: file) {
             show(cached, of: file)
@@ -250,7 +276,7 @@ struct FullScreenViewer: View {
         }
 
         // The other format of the same shot stays until this one is ready.
-        if imageShotID != currentShot.id {
+        if !isImageOfCurrentShot {
             image = nil
         }
         isLoading = true
@@ -264,7 +290,7 @@ struct FullScreenViewer: View {
 
     /// Shows a loaded picture. After a change of format, the zoomed area stays.
     private func show(_ newImage: NSImage?, of file: PhotoFile) {
-        if let newImage, let image, imageShotID == currentShot.id, zoomScale > 1 {
+        if let newImage, let image, isImageOfCurrentShot, zoomScale > 1 {
             let isRAW = file.kind == .raw
             let factor = Self.zoomFactor(
                 fromRAW: isRAW ? newImage.size : image.size,
@@ -274,7 +300,7 @@ struct FullScreenViewer: View {
             zoomScale = min(max(isRAW ? zoomScale / factor : zoomScale * factor, 1), maxZoom)
         }
         image = newImage
-        imageShotID = currentShot.id
+        imageFile = file
         isLoading = false
         if newImage == nil {
             resetZoom()
@@ -288,7 +314,7 @@ struct FullScreenViewer: View {
         releaseVideo()
         let asset = AVURLAsset(url: file.url)
         async let isPlayable = asset.load(.isPlayable)
-        await loadImage(file)
+        await loadPreview(file)
         let canPlay = (try? await isPlayable) ?? false
         guard !Task.isCancelled else { return }
         videoCheck = (file.url, canPlay)
@@ -329,6 +355,11 @@ struct FullScreenViewer: View {
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: .fit)
+                        .overlay {
+                            if let fullSizeSurface {
+                                FullSizeImageView(surface: fullSizeSurface)
+                            }
+                        }
                         .accessibilityLabel(currentShot.baseName)
                         .accessibilityHidden(video != nil)
                 }
@@ -605,6 +636,26 @@ struct FullScreenViewer: View {
 
     // MARK: Zoom & pan
 
+    /// Zoom that shows each pixel of the photo as one pixel on the screen, or
+    /// 1 until the photo is loaded in full resolution.
+    private var actualSizeZoom: CGFloat {
+        guard let fullSizeSurface else { return 1 }
+        return Self.actualSizeZoom(
+            of: CGSize(width: fullSizeSurface.width, height: fullSizeSurface.height),
+            in: availableSize(in: canvasSize),
+            displayScale: displayScale
+        )
+    }
+
+    static func actualSizeZoom(of size: CGSize, in container: CGSize, displayScale: CGFloat) -> CGFloat {
+        1 / (fitScale(of: size, in: container) * displayScale)
+    }
+
+    /// Never below the current zoom, as 100% can change with the window's size.
+    private var maxZoom: CGFloat {
+        max(8, actualSizeZoom, zoomScale)
+    }
+
     private func handleMagnify(_ value: MagnifyGesture.Value, in size: CGSize) {
         let startScale = magnifyStartScale ?? zoomScale
         if magnifyStartScale == nil {
@@ -665,7 +716,8 @@ struct FullScreenViewer: View {
             if zoomScale > 1.01 {
                 resetZoom()
             } else {
-                zoomScale = min(doubleClickZoom, maxZoom)
+                // Small photos are already shown at 100% or larger.
+                zoomScale = actualSizeZoom > 1.01 ? actualSizeZoom : 2.5
                 panOffset = .zero
             }
         }
@@ -697,8 +749,7 @@ struct FullScreenViewer: View {
         magnifyStartScale = nil
     }
 
-    /// Keeps the zoomed image within its pannable bounds.
-    /// Space for the picture at 100 % zoom.
+    /// Space for the picture when it is fitted into the window.
     private func availableSize(in canvas: CGSize) -> CGSize {
         CGSize(
             width: max(canvas.width - imagePadding * 2, 1),
@@ -717,6 +768,7 @@ struct FullScreenViewer: View {
         fitScale(of: developed, in: raw) * fitScale(of: raw, in: container) / fitScale(of: developed, in: container)
     }
 
+    /// Keeps the zoomed image within its pannable bounds.
     private func clampedOffset(_ proposed: CGSize, in size: CGSize) -> CGSize {
         guard zoomScale > 1, size.width > 0, size.height > 0 else { return .zero }
 

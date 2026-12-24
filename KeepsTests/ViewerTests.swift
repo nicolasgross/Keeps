@@ -90,6 +90,45 @@ struct ViewerTests {
         #expect(abs(stripeWidth(.blue, in: window) - zoomed) <= 3)
     }
 
+    @Test func showsBothFormatsInFullResolution() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        // Larger than the preview, which is shown first.
+        try TestSupport.writeImage(
+            at: folder.appendingPathComponent("A.RW2"), type: .jpeg, width: 3200, height: 2000
+        ) { _ in }
+        try TestSupport.writeImage(
+            at: folder.appendingPathComponent("A.JPG"), type: .jpeg, width: 3000, height: 2000
+        ) { _ in }
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 1 })
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        func shownWidth() -> Int? {
+            (window.contentView?.firstSubview(of: SurfaceView.self)?.layer?.contents as? IOSurface)?.width
+        }
+
+        model.openShotID = try #require(model.shots.first?.id)
+        #expect(await TestSupport.waitUntil { shownWidth() == 3000 })
+        press("v", in: window)
+        #expect(await TestSupport.waitUntil { shownWidth() == 3200 })
+        press("v", in: window)
+        #expect(await TestSupport.waitUntil { shownWidth() == 3000 })
+    }
+
+    @Test func actualSizeZoomShowsPixelForPixel() {
+        let window = CGSize(width: 1000, height: 1000)
+        let photo = CGSize(width: 6000, height: 4000)
+        #expect(abs(FullScreenViewer.actualSizeZoom(of: photo, in: window, displayScale: 1) - 6) < 0.001)
+        #expect(abs(FullScreenViewer.actualSizeZoom(of: photo, in: window, displayScale: 2) - 3) < 0.001)
+        // Already enlarged to fit.
+        let small = CGSize(width: 500, height: 400)
+        #expect(FullScreenViewer.actualSizeZoom(of: small, in: window, displayScale: 1) < 1)
+    }
+
     @Test func zoomFactorOnlyDependsOnDifferentAspectRatios() {
         let raw = CGSize(width: 2560, height: 1707)
         let tall = CGSize(width: 1000, height: 2000)

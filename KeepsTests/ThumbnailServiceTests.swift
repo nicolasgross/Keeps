@@ -51,6 +51,26 @@ struct EmbeddedPreviewTests {
 /// Decodes directly, so nothing is written to the user's thumbnail cache.
 @Suite("HEIF and video decoding")
 struct MediaDecodingTests {
+    @Test func decodesPhotosInFullResolution() async throws {
+        let root = try TestSupport.makeTemporaryDirectory("FullSize")
+        defer { TestSupport.remove(root) }
+        let url = root.appendingPathComponent("a.jpg")
+        try TestSupport.writeImage(at: url, type: .jpeg, width: 3000, height: 2000) { context in
+            context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 3000, height: 2000))
+        }
+        let surface = try #require(await ThumbnailService.fullSizeSurface(
+            for: PhotoFile(url: url, kind: .jpeg, fileSize: nil)
+        ))
+        #expect(surface.width == 3000)
+        #expect(surface.height == 2000)
+        surface.lock(options: .readOnly, seed: nil)
+        defer { surface.unlock(options: .readOnly, seed: nil) }
+        // Blue, green, red, alpha.
+        let pixel = surface.baseAddress.assumingMemoryBound(to: UInt8.self)
+        #expect(pixel[0] < 40 && pixel[1] < 40 && pixel[2] > 215 && pixel[3] == 255)
+    }
+
     @Test func decodesHEICAndVideoFrames() async throws {
         let root = try TestSupport.makeTemporaryDirectory("MediaDecoding")
         defer { TestSupport.remove(root) }
