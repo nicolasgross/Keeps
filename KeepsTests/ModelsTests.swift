@@ -208,7 +208,7 @@ struct ModelsTests {
 
     @Test func videoShot() {
         let shot = TestSupport.makeVideoShot(baseName: "C0001")
-        #expect(shot.formatLabel == "VIDEO")
+        #expect(shot.formatLabel == "MOV")
         #expect(shot.files.map(\.kind) == [.video])
         #expect(shot.thumbnailFile?.kind == .video)
         #expect(shot.thumbnailFile(preferring: .raw)?.kind == .video)

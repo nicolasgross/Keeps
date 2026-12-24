@@ -91,7 +91,7 @@ struct KeepsStoreTests {
         }
         let first = fixture.model()
         let shots = await keepAll(in: folder, model: first)
-        #expect(shots.map(\.formatLabel) == ["RAW+HEIF", "VIDEO"])
+        #expect(shots.map(\.formatLabel) == ["RAW+HEIF", "MOV"])
 
         let second = fixture.model()
         await restore(second, count: 2)

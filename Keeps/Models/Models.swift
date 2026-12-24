@@ -261,9 +261,9 @@ nonisolated struct Shot: Identifiable, Hashable {
 
     var hasBoth: Bool { jpeg != nil && raw != nil }
 
-    /// Short label for the formats present, e.g. “RAW+HEIF”, “RAW”, “JPEG” or “VIDEO”.
+    /// Short label for the formats present, e.g. “RAW+HEIF”, “RAW”, “JPEG” or “MP4”.
     var formatLabel: String {
-        if video != nil { return "VIDEO" }
+        if let video { return video.url.pathExtension.uppercased() }
         if hasBoth { return ImportMode.both.displayName(for: [self]) }
         return thumbnailFile?.formatName ?? ""
     }
