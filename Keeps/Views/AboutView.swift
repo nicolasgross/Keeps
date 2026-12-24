@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Small About window with the app icon, version and author.
+/// Small About window with the app icon, version, author and license.
 struct AboutView: View {
     private var appIcon: NSImage {
         NSApp.applicationIconImage ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
@@ -30,7 +30,11 @@ struct AboutView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            Link("Source Code and License",
+            Text("Licensed under the GNU General Public License v3.0 (GPLv3)")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            Link("Source Code on GitHub",
                  destination: URL(string: "https://github.com/nicolasgross/Keeps")!)
                 .font(.callout)
         }
