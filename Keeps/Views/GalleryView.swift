@@ -176,14 +176,11 @@ struct GalleryView: View {
                 model.selectAllGalleryShots()
             }
             .overlay {
-                if let index = shots.firstIndex(where: { $0.id == model.openShotID }) {
+                if let openShot = shots.first(where: { $0.id == model.openShotID }) {
                     FullScreenViewer(
                         model: model,
-                        shots: shots,
-                        index: Binding(
-                            get: { shots.firstIndex { $0.id == model.openShotID } ?? index },
-                            set: { model.openShotID = shots[$0].id }
-                        ),
+                        browsedShots: { model.sortedShots },
+                        openShot: openShot,
                         onClose: closeViewer
                     )
                 }
@@ -215,12 +212,12 @@ struct GalleryView: View {
 
     private func openViewer(at index: Int, in shots: [Shot]) {
         guard shots.indices.contains(index) else { return }
-        model.openShotID = shots[index].id
+        model.openViewer(for: shots[index].id)
     }
 
     private func closeViewer() {
-        model.closeViewer(browsedShots: model.sortedShots)
         Task { @MainActor in
+            model.closeViewer(browsedShots: model.sortedShots)
             isGalleryFocused = true
         }
     }

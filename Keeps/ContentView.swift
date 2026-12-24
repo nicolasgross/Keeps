@@ -14,12 +14,42 @@ struct ContentView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showThumbnailSize = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .automatic
-    /// Sidebar state from before the photo viewer hid it, restored on close.
-    @State private var columnVisibilityBeforeViewer: NavigationSplitViewVisibility = .automatic
+    /// Hides the sidebar while the viewer is open.
+    @State private var isSidebarHiddenByViewer = false
+    /// True while the sidebar slides out for the viewer or back in after it.
+    @State private var isSidebarSliding = false
+    /// The sidebar button is only for the gallery. After the viewer closes, it
+    /// returns once the sidebar is in place, so it doesn't push the title aside.
+    @State private var showsSidebarButton = true
+
+    /// The sidebar belongs to the gallery: it returns as the user left it when
+    /// the viewer closes, and showing it closes the viewer.
+    private var sidebarVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { isSidebarHiddenByViewer ? .detailOnly : columnVisibility },
+            set: { visibility in
+                // The split view sets this at the end of every slide, also of
+                // those the user didn't start.
+                if isSidebarSliding {
+                    isSidebarSliding = false
+                    updateSidebarForViewer()
+                } else if model.openShotID == nil {
+                    columnVisibility = visibility
+                } else if visibility != .detailOnly {
+                    columnVisibility = visibility
+                    isSidebarHiddenByViewer = false
+                    model.sendViewerCommand(.close)
+                }
+            }
+        )
+    }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        NavigationSplitView(columnVisibility: sidebarVisibility) {
             sidebar
+                .toolbar(removing: showsSidebarButton ? nil : .sidebarToggle)
+                // Must stay the last modifier, or the split view ignores it.
+                .navigationSplitViewColumnWidth(min: 180, ideal: 220)
         } detail: {
             // Transfers keep running while the user moves between sources, so
             // their progress and results are shown here for every destination.
@@ -29,12 +59,13 @@ struct ContentView: View {
                 }
                 .navigationTitle(detailTitle)
                 .navigationSubtitle(detailSubtitle)
+                // Wide enough for the viewer's controls. This belongs here and
+                // not on the split view: there, macOS adds the sidebar's width
+                // while it slides in, runs out of space and briefly moves the
+                // sidebar button into the toolbar's overflow menu.
+                .frame(minWidth: 700)
         }
-        .titlebarHidden(model.openShotID != nil, animated: !reduceMotion)
-        // The toolbar's background is not part of the title bar. macOS would
-        // draw it over the photo when the grid behind the viewer gets empty.
-        .toolbarBackgroundVisibility(model.openShotID == nil ? .automatic : .hidden, for: .windowToolbar)
-        .frame(minWidth: 750, minHeight: 300)
+        .frame(minHeight: 300)
         .overlay(alignment: .top) {
             if let notice = model.statusNotice {
                 StatusToastView(notice: notice)
@@ -48,19 +79,22 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: model.statusNotice)
         .toolbar {
-            // Right-side order: refresh, filter, sort, thumbnail size. Settings lives
-            // in the standard app menu Settings… window (⌘,).
-            ToolbarItem(placement: .primaryAction) {
-                refreshButton
-            }
-            ToolbarItem(placement: .primaryAction) {
-                filterMenu
-            }
-            ToolbarItem(placement: .primaryAction) {
-                sortMenu
-            }
-            ToolbarItem(placement: .primaryAction) {
-                thumbnailSizeButton
+            // The viewer puts its own buttons here while it is open.
+            if model.openShotID == nil {
+                // Right-side order: refresh, filter, sort, thumbnail size. Settings lives
+                // in the standard app menu Settings… window (⌘,).
+                ToolbarItem(placement: .primaryAction) {
+                    refreshButton
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    filterMenu
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    sortMenu
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    thumbnailSizeButton
+                }
             }
         }
         .alert(importErrorReport.title, isPresented: Binding(
@@ -97,18 +131,14 @@ struct ContentView: View {
             model.undoManager = manager
         }
         .onChange(of: model.openShotID != nil) { _, isViewing in
-            // The viewer takes the whole window; closing it restores the
-            // sidebar state the user had before, including a hidden sidebar.
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                if isViewing {
-                    columnVisibilityBeforeViewer = columnVisibility
-                    columnVisibility = .detailOnly
-                } else {
-                    columnVisibility = columnVisibilityBeforeViewer
-                }
+            if isViewing {
+                showsSidebarButton = false
             }
+            updateSidebarForViewer()
         }
         .onDisappear {
+            // The model outlives the window, which reopens with the gallery.
+            model.openShotID = nil
             model.stopMonitoring()
         }
         .onChange(of: model.statusNotice) { _, notice in
@@ -119,6 +149,24 @@ struct ContentView: View {
     }
 
     // MARK: Sidebar
+
+    /// Slides the sidebar out for the viewer and back in for the gallery, then
+    /// shows its button again. A running slide finishes first: macOS would
+    /// otherwise keep the width the sidebar has at that moment.
+    private func updateSidebarForViewer() {
+        guard !isSidebarSliding else { return }
+        let isViewing = model.openShotID != nil
+        if isSidebarHiddenByViewer != isViewing {
+            // A sidebar the user has hidden stays where it is.
+            isSidebarSliding = columnVisibility != .detailOnly
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                isSidebarHiddenByViewer = isViewing
+            }
+        }
+        if !isViewing, !isSidebarSliding {
+            showsSidebarButton = true
+        }
+    }
 
     private var sidebar: some View {
         List(selection: sidebarSelection) {
@@ -237,7 +285,6 @@ struct ContentView: View {
         } message: { volume in
             Text(ejectMessage(for: volume))
         }
-        .navigationSplitViewColumnWidth(min: 180, ideal: 220)
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
                 if let warning = model.scanWarning {

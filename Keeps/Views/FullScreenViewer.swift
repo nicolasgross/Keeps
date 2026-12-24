@@ -1,15 +1,20 @@
 import AVFoundation
 import SwiftUI
 
-/// Viewer for culling shots, shown over the whole window.
+/// Viewer for culling shots, shown over the gallery below the title bar.
 /// Keyboard: ← / → or H / L navigate, Space or P picks, V toggles JPEG/RAW,
 /// I cycles import mode, X toggles the info sidebar, +/− zoom, 0 resets
 /// zoom, Return plays or pauses a video, Esc closes.
 /// Shots with both formats can be switched between JPEG (or HEIF) and RAW views.
 struct FullScreenViewer: View {
     let model: GalleryModel
-    let shots: [Shot]
-    @Binding var index: Int
+    /// The shots to browse. They and the position are looked up on every use:
+    /// SwiftUI can keep calling key handlers of an earlier update, which would
+    /// act on an old list or position if these were passed in as values.
+    let browsedShots: () -> [Shot]
+    /// The open shot of this update. Shown while the viewer closes, when the
+    /// list may already be empty, for example because the card was removed.
+    let openShot: Shot
     var onClose: () -> Void = {}
 
     private let imagePadding: CGFloat = 16
@@ -33,9 +38,19 @@ struct FullScreenViewer: View {
     @State private var videoCheck: (url: URL, isPlayable: Bool)?
     @FocusState private var isViewerFocused: Bool
 
+    private var shots: [Shot] { browsedShots() }
+
+    /// Position of the open shot, or nil while the viewer closes.
+    private var index: Int? {
+        shots.firstIndex { $0.id == model.openShotID }
+    }
+
+    private var positionLabel: String {
+        "\((index ?? 0) + 1) of \(shots.count)"
+    }
+
     private var currentShot: Shot {
-        precondition(!shots.isEmpty, "FullScreenViewer requires at least one shot")
-        return shots[min(max(index, 0), shots.count - 1)]
+        index.map { shots[$0] } ?? openShot
     }
 
     private var currentFile: PhotoFile? {
@@ -86,15 +101,8 @@ struct FullScreenViewer: View {
                         // interacting with a control in the bottom bar.
                         isViewerFocused = true
                     })
-                    .overlay(alignment: .topTrailing) {
-                        HStack(spacing: 8) {
-                            infoToggleButton
-                            closeButton
-                        }
-                        .padding(12)
-                    }
                     .overlay(alignment: .bottomTrailing) {
-                        Text("\(index + 1) of \(shots.count)")
+                        Text(positionLabel)
                             .font(.caption.weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(.white)
@@ -104,7 +112,7 @@ struct FullScreenViewer: View {
                             .padding(12)
                             // Above the player's controls, which can span the whole width.
                             .padding(.bottom, isVideo ? 52 : 0)
-                            .accessibilityLabel("\(isVideo ? "Video" : "Photo") \(index + 1) of \(shots.count)")
+                            .accessibilityLabel("\(isVideo ? "Video" : "Photo") \(positionLabel)")
                     }
                     .onAppear {
                         canvasSize = geometry.size
@@ -131,10 +139,19 @@ struct FullScreenViewer: View {
             }
         }
         .background(Color.black)
-        // The hidden toolbar leaves the title bar's safe area behind. Extend
-        // the photo into it so the viewer uses the full window height.
-        .ignoresSafeArea(.container, edges: .top)
         .environment(\.colorScheme, .dark)
+        // Under the title bar, show the window's own background instead of
+        // the viewer or the gallery behind it.
+        .clipped()
+        .background(Color(nsColor: .windowBackgroundColor))
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                infoToggleButton
+            }
+            ToolbarItem(placement: .primaryAction) {
+                closeButton
+            }
+        }
         .focusable()
         .focused($isViewerFocused)
         .focusEffectDisabled()
@@ -258,27 +275,33 @@ struct FullScreenViewer: View {
 
     @ViewBuilder
     private var viewerImage: some View {
-        if let check = videoCheck, check.url == currentFile?.url {
-            if check.isPlayable {
-                VideoPlayerView(player: player) {
-                    // The player took the keyboard: take it back.
-                    isViewerFocused = false
-                    Task { @MainActor in
-                        isViewerFocused = true
-                    }
+        let video = videoCheck?.url == currentFile?.url ? videoCheck : nil
+        if video?.isPlayable == false {
+            unavailablePreview(systemImage: "video.slash", description: "This video can’t be played.")
+        } else if image != nil || video != nil {
+            ZStack {
+                // Stays behind the player, which is transparent until it has
+                // its first frame.
+                if let image {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .accessibilityLabel(currentShot.baseName)
+                        .accessibilityHidden(video != nil)
                 }
-                .padding(imagePadding)
-                .accessibilityLabel(currentShot.baseName)
-            } else {
-                unavailablePreview(systemImage: "video.slash", description: "This video can’t be played.")
+                if video != nil {
+                    VideoPlayerView(player: player) {
+                        // The player took the keyboard: take it back.
+                        isViewerFocused = false
+                        Task { @MainActor in
+                            isViewerFocused = true
+                        }
+                    }
+                    .accessibilityLabel(currentShot.baseName)
+                }
             }
-        } else if let image {
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.high)
-                .aspectRatio(contentMode: .fit)
-                .padding(imagePadding)
-                .accessibilityLabel(currentShot.baseName)
+            .padding(imagePadding)
         } else if isLoading {
             ProgressView()
                 .controlSize(.large)
@@ -309,16 +332,12 @@ struct FullScreenViewer: View {
         Button {
             toggleInfoSidebar()
         } label: {
-            Image(systemName: model.showsPhotoInfo ? "info.circle.fill" : "info.circle")
-                .font(.system(size: 13, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .background(.regularMaterial, in: Circle())
-                .foregroundStyle(model.showsPhotoInfo ? Color.accentColor : Color.primary)
-                .contentShape(Circle())
+            Label(
+                model.showsPhotoInfo ? "Hide photo info" : "Show photo info",
+                systemImage: model.showsPhotoInfo ? "info.circle.fill" : "info.circle"
+            )
         }
-        .buttonStyle(.plain)
         .help(model.showsPhotoInfo ? "Hide photo info (X)" : "Show photo info (X)")
-        .accessibilityLabel(model.showsPhotoInfo ? "Hide photo info" : "Show photo info")
         .accessibilityAddTraits(model.showsPhotoInfo ? .isSelected : [])
     }
 
@@ -326,15 +345,9 @@ struct FullScreenViewer: View {
         Button {
             onClose()
         } label: {
-            Image(systemName: "xmark")
-                .font(.system(size: 12, weight: .semibold))
-                .frame(width: 28, height: 28)
-                .background(.regularMaterial, in: Circle())
-                .contentShape(Circle())
+            Label("Close viewer", systemImage: "xmark")
         }
-        .buttonStyle(.plain)
         .help("Close viewer (Esc)")
-        .accessibilityLabel("Close viewer")
     }
 
     // MARK: Bottom bar
@@ -680,9 +693,8 @@ struct FullScreenViewer: View {
     }
 
     private func navigate(by offset: Int) {
-        let newIndex = index + offset
-        guard shots.indices.contains(newIndex) else { return }
-        index = newIndex
+        guard let newIndex = index.map({ $0 + offset }), shots.indices.contains(newIndex) else { return }
+        model.openShotID = shots[newIndex].id
     }
 
     private func togglePick() {
@@ -714,6 +726,7 @@ struct FullScreenViewer: View {
     /// Warms the cache for the previous and next shots so arrow-key
     /// browsing feels instant instead of waiting on each decode.
     private func prefetchNeighbors() {
+        guard let index else { return }
         for offset in [-1, 1] {
             let neighborIndex = index + offset
             guard shots.indices.contains(neighborIndex) else { continue }

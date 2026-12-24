@@ -31,12 +31,6 @@ struct SelectedPhotosView: View {
         )
     }
 
-    /// Position of the open shot in the viewer snapshot, or nil when closed.
-    private var viewerIndex: Int? {
-        guard let id = model.openShotID else { return nil }
-        return viewerShots.firstIndex { $0.id == id }
-    }
-
     var body: some View {
         let shots = model.pickedShotList
         let filesToImport = model.filesToImport(from: shots)
@@ -47,14 +41,11 @@ struct SelectedPhotosView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay {
-            if let index = viewerIndex {
+            if let openShot = viewerShots.first(where: { $0.id == model.openShotID }) {
                 FullScreenViewer(
                     model: model,
-                    shots: viewerShots,
-                    index: Binding(
-                        get: { viewerIndex ?? index },
-                        set: { model.openShotID = viewerShots[$0].id }
-                    ),
+                    browsedShots: { viewerShots },
+                    openShot: openShot,
                     onClose: closeViewer
                 )
             }
@@ -72,12 +63,12 @@ struct SelectedPhotosView: View {
 
     private func openViewer(shots: [Shot], at index: Int) {
         guard shots.indices.contains(index) else { return }
-        model.openShotID = shots[index].id
+        model.openViewer(for: shots[index].id)
     }
 
     private func closeViewer() {
-        model.closeViewer(browsedShots: viewerShots)
         Task { @MainActor in
+            model.closeViewer(browsedShots: viewerShots)
             isGridFocused = true
         }
     }
@@ -146,7 +137,7 @@ struct SelectedPhotosView: View {
                         press,
                         model: model,
                         columnCount: columnCount,
-                        onOpen: { model.openShotID = model.galleryCurrentShotID },
+                        onOpen: { model.openViewer(for: model.galleryCurrentShotID) },
                         onSpace: { removeSelectedKeeps() }
                     )
                 }

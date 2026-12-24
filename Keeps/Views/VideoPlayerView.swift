@@ -16,6 +16,7 @@ struct VideoPlayerView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> UnfocusablePlayerView {
         let view = UnfocusablePlayerView()
+        view.hideUntilReady()
         // The floating controls sit higher up and cannot be placed.
         view.controlsStyle = .inline
         // Live Text on paused frames would take clicks and add its own buttons.
@@ -31,6 +32,7 @@ struct VideoPlayerView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: UnfocusablePlayerView, coordinator: ()) {
+        view.stopWaitingForFirstFrame()
         if let player = view.player {
             release(player)
         }
@@ -43,8 +45,28 @@ struct VideoPlayerView: NSViewRepresentable {
 final class UnfocusablePlayerView: AVPlayerView {
     var onFocusTaken: () -> Void = {}
     private var focusObservation: NSKeyValueObservation?
+    private var readyObservation: NSKeyValueObservation?
 
     override var acceptsFirstResponder: Bool { false }
+
+    /// Keeps the view transparent until its first frame. It would be black
+    /// before, which flashes between the poster frame and the video.
+    func hideUntilReady() {
+        alphaValue = 0
+        readyObservation = observe(\.isReadyForDisplay) { view, _ in
+            MainActor.assumeIsolated {
+                guard view.isReadyForDisplay else { return }
+                view.alphaValue = 1
+                view.stopWaitingForFirstFrame()
+            }
+        }
+    }
+
+    /// Must run before the player is removed: AVKit raises an exception when
+    /// its layer goes away while it is still observed.
+    func stopWaitingForFirstFrame() {
+        readyObservation = nil
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

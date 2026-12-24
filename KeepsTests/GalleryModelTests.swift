@@ -1097,6 +1097,47 @@ struct GalleryModelTests {
         model.selectVolume(nil)
     }
 
+    @Test func openViewerIgnoresShotsThatAreNoLongerOnScreen() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try TestSupport.writeFile(at: folder.appendingPathComponent("A.JPG"))
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 1 })
+        let id = try #require(model.shots.first?.id)
+
+        model.openViewer(for: id)
+        #expect(await TestSupport.waitUntil { model.openShotID == id })
+        model.openShotID = nil
+
+        // The source goes away between the click and the opening.
+        model.openViewer(for: id)
+        model.selectVolume(nil)
+        await Task.yield()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(model.openShotID == nil)
+    }
+
+    @Test func failedRefreshClosesTheViewer() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try TestSupport.writeFile(at: folder.appendingPathComponent("A.JPG"))
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 1 })
+        model.openShotID = try #require(model.shots.first?.id)
+
+        try FileManager.default.removeItem(at: folder)
+        model.refreshSelectedSource()
+        #expect(await TestSupport.waitUntil { model.scanError != nil })
+        #expect(model.openShotID == nil)
+        model.selectVolume(nil)
+    }
+
     @Test func viewerCommandsNeedAnOpenShotAndGetIncreasingIDs() {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

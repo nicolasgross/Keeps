@@ -712,6 +712,10 @@ final class GalleryModel {
             scanError = message
             scanWarning = nil
             shots = []
+            // The error replaces the gallery, and with it an open viewer.
+            if !showingSelectedPhotos {
+                openShotID = nil
+            }
         }
         pruneGallerySelection(previousOrder: previousOrder)
     }
@@ -1041,7 +1045,19 @@ final class GalleryModel {
         return visibleShots.filter { gallerySelectedShotIDs.contains($0.id) }
     }
 
+    /// Opens a shot in the viewer once the current click or key press is
+    /// handled. During the event, SwiftUI would draw the viewer first and
+    /// hide the sidebar a frame later, which looks like a flicker.
+    func openViewer(for id: Shot.ID?) {
+        Task {
+            // The card may have been removed since the click.
+            guard visibleShots.contains(where: { $0.id == id }) else { return }
+            openShotID = id
+        }
+    }
+
     /// Closes the viewer and selects the shot it showed last in the grid.
+    /// Call it from a task, for the same reason as in `openViewer(for:)`.
     /// `browsedShots` are the shots the viewer moved through. If the last one
     /// is no longer in the grid, because it was removed from the picks in the
     /// viewer, the next remaining one is selected, else the previous one.

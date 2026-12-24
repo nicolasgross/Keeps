@@ -305,7 +305,7 @@ struct KeepsPhotoCommands: Commands {
                 }
             } else {
                 Button("Open in Viewer") {
-                    model.openShotID = model.commandShots.first?.id
+                    model.openViewer(for: model.commandShots.first?.id)
                 }
                 .disabled(model.commandShots.isEmpty)
             }
