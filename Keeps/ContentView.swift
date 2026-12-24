@@ -236,12 +236,14 @@ struct ContentView: View {
                     } label: {
                         Label("Add a folder of photos…", systemImage: "plus")
                             .labelStyle(.iconOnly)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
+                            // Easier to hit than the symbol alone.
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
-                    .help("Add a folder of photos…")
-                    .padding(.trailing, 4)
+                    .help("Add a folder of photos… (⌘O)")
                 }
             }
         }
@@ -340,11 +342,15 @@ struct ContentView: View {
         if model.showingSelectedPhotos {
             SelectedPhotosView(model: model)
         } else if model.selectedVolume == nil {
-            ContentUnavailableView(
-                "Insert SD Card",
-                systemImage: "sdcard",
-                description: Text("Insert an SD card or add a folder.\nYour photos and videos will appear here, ready to keep and import.")
-            )
+            ContentUnavailableView {
+                Label("Insert SD Card", systemImage: "sdcard")
+            } description: {
+                Text("Insert an SD card or add a folder.\nYour photos and videos will appear here, ready to keep and import.")
+            } actions: {
+                Button("Add Folder…") {
+                    chooseFolder()
+                }
+            }
         } else if model.isScanning {
             VStack(spacing: 12) {
                 ProgressView()
