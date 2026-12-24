@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import Keeps
 
@@ -176,6 +177,61 @@ struct GalleryModelTests {
         #expect(model.sortedShots.map(\.baseName) == ["A", "B"])
         model.sortAscending = false
         #expect(model.sortedShots.map(\.baseName) == ["A", "B"])
+    }
+
+    @Test func cachedSortOrderFollowsEveryInput() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let shotA = TestSupport.makeShot(baseName: "A")
+        let shotB = TestSupport.makeShot(baseName: "B")
+        let shotC = TestSupport.makeShot(baseName: "C")
+        model.shots = [shotB, shotA]
+        #expect(model.sortedShots.map(\.baseName) == ["A", "B"])
+
+        model.shots.append(shotC)
+        #expect(model.sortedShots.map(\.baseName) == ["A", "B", "C"])
+
+        model.sortAscending = false
+        #expect(model.sortedShots.map(\.baseName) == ["C", "B", "A"])
+        model.sortAscending = true
+        #expect(model.sortedShots.map(\.baseName) == ["A", "B", "C"])
+
+        // A date that arrives while sorting by name counts after switching.
+        model.shotDates[shotC.id] = Date(timeIntervalSince1970: 2)
+        model.sortOrder = .date
+        #expect(model.sortedShots.map(\.baseName) == ["C", "A", "B"])
+
+        model.shotDates[shotB.id] = Date(timeIntervalSince1970: 1)
+        #expect(model.sortedShots.map(\.baseName) == ["B", "C", "A"])
+    }
+
+    @Test func cachedSortOrderIsStillObserved() async {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let shot = TestSupport.makeShot(baseName: "A")
+
+        await confirmation("shots change is observed") { changed in
+            _ = model.sortedShots
+            withObservationTracking {
+                _ = model.sortedShots
+            } onChange: {
+                changed()
+            }
+            model.shots = [shot]
+        }
+
+        model.sortOrder = .date
+        await confirmation("date change is observed") { changed in
+            _ = model.sortedShots
+            withObservationTracking {
+                _ = model.sortedShots
+            } onChange: {
+                changed()
+            }
+            model.shotDates[shot.id] = Date(timeIntervalSince1970: 1)
+        }
     }
 
     // MARK: Import modes & files

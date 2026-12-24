@@ -175,4 +175,22 @@ struct ThumbnailCacheKeyTests {
         #expect(try key(modified: 1_000_000) == first)
         #expect(try key(modified: 2_000_000) != first)
     }
+
+    private func key(path: String) -> String {
+        let file = PhotoFile(
+            url: URL(fileURLWithPath: path), kind: .jpeg, fileSize: 4,
+            modificationDate: Date(timeIntervalSince1970: 1_000_000)
+        )
+        return ThumbnailService.cacheKey(for: file, cacheName: "thumb")
+    }
+
+    @Test func fitsAFileNameForDeeplyNestedPhotos() {
+        let folders = String(repeating: "/" + String(repeating: "f", count: 100), count: 4)
+        #expect("\(key(path: folders + "/A.JPG")).jpg".utf8.count <= 255)
+    }
+
+    @Test func distinguishesPathsAndStaysStable() {
+        #expect(key(path: "/a_b/x.jpg") != key(path: "/a/b/x.jpg"))
+        #expect(key(path: "/a/b/x.jpg") == key(path: "/a/b/x.jpg"))
+    }
 }

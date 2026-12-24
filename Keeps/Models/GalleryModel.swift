@@ -46,6 +46,7 @@ final class GalleryModel {
     var sortOrder: SortOrder = .name {
         didSet {
             defaults.set(sortOrder.rawValue, forKey: DefaultsKey.sortOrder)
+            sortedShotsCache = nil
         }
     }
 
@@ -53,6 +54,7 @@ final class GalleryModel {
     var sortAscending: Bool = true {
         didSet {
             defaults.set(sortAscending, forKey: DefaultsKey.sortAscending)
+            sortedShotsCache = nil
         }
     }
 
@@ -119,8 +121,17 @@ final class GalleryModel {
             )
         }
     }
-    var shots: [Shot] = []
-    var shotDates: [Shot.ID: Date] = [:]
+    var shots: [Shot] = [] {
+        didSet { sortedShotsCache = nil }
+    }
+    var shotDates: [Shot.ID: Date] = [:] {
+        didSet {
+            if sortOrder == .date { sortedShotsCache = nil }
+        }
+    }
+    /// Last result of `sortedShots`, which is read many times per key press.
+    /// Cleared when its inputs change and rebuilt on the next read.
+    @ObservationIgnored private var sortedShotsCache: [Shot]?
     var isScanning = false
     var isRefreshing = false
     /// Human-readable reason the selected card or folder could not be read.
@@ -200,25 +211,39 @@ final class GalleryModel {
     /// Shots in the current sort order and direction. Shots whose date
     /// has not loaded yet always fall to the end, regardless of direction.
     var sortedShots: [Shot] {
+        // Read every input even on a cache hit: observation only tracks what
+        // is read, and SwiftUI views would otherwise stop updating.
+        let shots = shots
         let asc = sortAscending
-        return shots.sorted { a, b in
-            switch sortOrder {
-            case .name:
-                return asc ? a.baseName < b.baseName : a.baseName > b.baseName
-            case .date:
-                switch (shotDates[a.id], shotDates[b.id]) {
+        let order = sortOrder
+        let dates = order == .date ? shotDates : [:]
+        if let sortedShotsCache { return sortedShotsCache }
+
+        let sorted: [Shot]
+        switch order {
+        case .name:
+            sorted = shots.sorted { a, b in
+                asc ? a.baseName < b.baseName : a.baseName > b.baseName
+            }
+        case .date:
+            // Look up each date once; hashing shot IDs is the expensive part.
+            let dated = shots.map { (shot: $0, date: dates[$0.id]) }
+            sorted = dated.sorted { a, b in
+                switch (a.date, b.date) {
                 case let (x?, y?):
                     if x != y { return asc ? x < y : x > y }
-                    return a.baseName < b.baseName
+                    return a.shot.baseName < b.shot.baseName
                 case (.some, .none):
                     return true
                 case (.none, .some):
                     return false
                 case (.none, .none):
-                    return a.baseName < b.baseName
+                    return a.shot.baseName < b.shot.baseName
                 }
-            }
+            }.map(\.shot)
         }
+        sortedShotsCache = sorted
+        return sorted
     }
 
     /// The list on screen, which gallery selection and menu commands act on:

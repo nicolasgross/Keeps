@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -181,6 +182,8 @@ nonisolated enum ThumbnailService {
         // Cache key includes file size and modification date so a reformatted
         // card can't serve stale images. Size alone is not enough: uncompressed
         // RAW files from one camera are often all exactly the same size.
+        // The path is digested because the whole key is a file name, which is
+        // limited to 255 bytes.
         // NOTE: not using hashValue — Swift's hasher is seeded per process,
         // so it would miss the cache on every launch.
         let size: Int64
@@ -189,11 +192,13 @@ nonisolated enum ThumbnailService {
         } else {
             size = Int64((try? file.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
         }
-        let stableName = file.url.path.replacingOccurrences(of: "/", with: "_")
+        let pathDigest = SHA256.hash(data: Data(file.url.path.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
         let modified = file.modificationDate
             ?? (try? file.url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         let stamp = Int64((modified?.timeIntervalSince1970 ?? 0) * 1000)
-        return "\(cacheName)-\(stableName)-\(size)-\(stamp)"
+        return "\(cacheName)-\(pathDigest)-\(size)-\(stamp)"
     }
 
     private static func image(for file: PhotoFile, kind: CacheKind) async -> NSImage? {

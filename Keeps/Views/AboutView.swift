@@ -29,6 +29,10 @@ struct AboutView: View {
             Text("Created by Nicolas Gross")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+
+            Link("Source Code and License",
+                 destination: URL(string: "https://github.com/nicolasgross/Keeps")!)
+                .font(.callout)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 32)
