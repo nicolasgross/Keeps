@@ -81,13 +81,19 @@ struct ContentView: View {
         .toolbar {
             // The viewer puts its own buttons here while it is open.
             if model.openShotID == nil {
-                // Right-side order: refresh, filter, sort, thumbnail size. Settings lives
-                // in the standard app menu Settings… window (⌘,).
+                // Right-side order: refresh, Clear Keeps, filter, sort, thumbnail size.
+                // Settings lives in the standard app menu Settings… window (⌘,).
                 ToolbarItem(placement: .primaryAction) {
                     refreshButton
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    filterMenu
+                    clearKeepsButton
+                }
+                // The Keeps screen always shows every Keep.
+                if !model.showingSelectedPhotos {
+                    ToolbarItem(placement: .primaryAction) {
+                        filterMenu
+                    }
                 }
                 ToolbarItem(placement: .primaryAction) {
                     sortMenu
@@ -481,7 +487,17 @@ struct ContentView: View {
             )
         }
         .help("Show photos, videos, or both")
-        .disabled(model.showingSelectedPhotos)
+    }
+
+    // MARK: Clear Keeps
+
+    /// No trash icon: the photos themselves stay where they are.
+    private var clearKeepsButton: some View {
+        Button("Clear Keeps", systemImage: "heart.slash") {
+            model.clearPicks()
+        }
+        .help("Clear the Keeps from all cards and folders")
+        .disabled(model.pickedCount == 0 || model.isTransferring)
     }
 
     // MARK: Sort

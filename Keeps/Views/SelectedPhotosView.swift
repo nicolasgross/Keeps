@@ -177,11 +177,6 @@ struct SelectedPhotosView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Button("Clear Keeps", role: .destructive) {
-                model.clearPicks()
-            }
-            .fixedSize()
-            .disabled(shots.isEmpty || model.isTransferring)
             Spacer()
             // Two ways to save the same files, so both name where they go. The
             // number of files is in the summary, and progress in the overlay.
