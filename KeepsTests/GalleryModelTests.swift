@@ -755,6 +755,54 @@ struct GalleryModelTests {
         #expect(!model.isScanning)
     }
 
+    @Test func removingTheOpenFolderShowsItsNeighbor() throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let root = try TestSupport.makeTemporaryDirectory("Neighbors")
+        defer { TestSupport.remove(root) }
+        let sources = ["Card", "A", "B", "C", "D"].map {
+            root.appendingPathComponent($0, isDirectory: true)
+        }
+        for source in sources {
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        }
+        let (card, a, b, c, d) = (sources[0], sources[1], sources[2], sources[3], sources[4])
+        let missing = root.appendingPathComponent("Missing", isDirectory: true)
+        model.volumes = [card]
+        model.folderSources = [a, b, missing, c, d]
+
+        // Another folder is open.
+        model.selectVolume(c)
+        model.removeFolderSource(d)
+        #expect(model.selectedVolume == c)
+
+        // The one above, but not a folder that no longer exists.
+        model.removeFolderSource(c)
+        #expect(model.selectedVolume == b)
+        model.removeFolderSource(b)
+        #expect(model.selectedVolume == a)
+        model.removeFolderSource(a)
+        #expect(model.selectedVolume == card)
+
+        // Nothing above: the one below.
+        model.volumes = []
+        model.folderSources = [a, missing, b]
+        model.selectVolume(a)
+        model.removeFolderSource(a)
+        #expect(model.selectedVolume == b)
+        model.removeFolderSource(b)
+        #expect(model.selectedVolume == nil)
+
+        // The Keeps screen stays open.
+        model.folderSources = [a, b]
+        model.selectVolume(b)
+        model.showingSelectedPhotos = true
+        model.removeFolderSource(b)
+        #expect(model.showingSelectedPhotos)
+        #expect(model.selectedVolume == nil)
+    }
+
     @Test func removingASourceDropsOverridesOfUnpickedShots() {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

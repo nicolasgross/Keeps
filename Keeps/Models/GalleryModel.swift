@@ -341,7 +341,8 @@ final class GalleryModel {
         }
         removePicks(from: [url])
         if selectedVolume == url {
-            selectVolume(nil)
+            // The Keeps screen stays open and shows no source.
+            selectVolume(showingSelectedPhotos ? nil : index.flatMap(sourceToShow(afterRemovingFolderAt:)))
         }
         pruneGallerySelection(previousOrder: previousOrder)
 
@@ -353,6 +354,13 @@ final class GalleryModel {
             )
         }
         undoManager?.setActionName("Remove Folder")
+    }
+
+    /// The closest available card or folder above the removed one in the
+    /// sidebar, otherwise the closest folder below it.
+    private func sourceToShow(afterRemovingFolderAt index: Int) -> URL? {
+        let above = volumes + folderSources[..<index]
+        return (above.reversed() + folderSources[index...]).first { !isFolderMissing($0) }
     }
 
     /// Undo of `removeFolderSource`: puts the folder back without selecting it.
