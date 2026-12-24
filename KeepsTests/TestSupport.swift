@@ -44,14 +44,27 @@ enum TestSupport {
 
     /// Writes a small real HEIC picture.
     static func writeHEIC(at url: URL) throws {
+        try writeImage(at: url, type: .heic, width: 64, height: 48) { context in
+            context.setFillColor(red: 0.5, green: 0.25, blue: 0.75, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        }
+    }
+
+    /// Writes a real picture with the content drawn by `draw`.
+    static func writeImage(
+        at url: URL,
+        type: UTType,
+        width: Int,
+        height: Int,
+        draw: (CGContext) -> Void
+    ) throws {
         let context = try #require(CGContext(
-            data: nil, width: 64, height: 48, bitsPerComponent: 8, bytesPerRow: 0,
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ))
-        context.setFillColor(red: 0.5, green: 0.25, blue: 0.75, alpha: 1)
-        context.fill(CGRect(x: 0, y: 0, width: 64, height: 48))
+        draw(context)
         let destination = try #require(CGImageDestinationCreateWithURL(
-            url as CFURL, UTType.heic.identifier as CFString, 1, nil
+            url as CFURL, type.identifier as CFString, 1, nil
         ))
         CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
         #expect(CGImageDestinationFinalize(destination))

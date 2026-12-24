@@ -23,6 +23,8 @@ struct FullScreenViewer: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: NSImage?
+    /// The shot `image` belongs to.
+    @State private var imageShotID: Shot.ID?
     @State private var isLoading = false
     @State private var variantKind: PhotoFile.Kind = .jpeg
     @State private var zoomScale: CGFloat = 1
@@ -76,6 +78,17 @@ struct FullScreenViewer: View {
                             .frame(width: geometry.size.width, height: geometry.size.height)
                             .scaleEffect(zoomScale)
                             .offset(panOffset)
+                        if isLoading {
+                            ProgressView()
+                                .controlSize(.large)
+                                .tint(.white)
+                                .accessibilityLabel(isVideo ? "Loading video" : "Loading photo")
+                                // Most pictures load too fast to need it.
+                                .transition(.asymmetric(
+                                    insertion: .opacity.animation(.easeIn(duration: 0.2).delay(0.3)),
+                                    removal: .identity
+                                ))
+                        }
                     }
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .clipped()
@@ -164,8 +177,10 @@ struct FullScreenViewer: View {
                 isViewerFocused = true
             }
         }
-        .onChange(of: currentFile) {
+        .onChange(of: currentShot.id) {
             resetZoom()
+        }
+        .onChange(of: currentFile) {
             releaseVideo()
         }
         .onDisappear(perform: releaseVideo)
@@ -224,20 +239,42 @@ struct FullScreenViewer: View {
     private func loadImage(_ file: PhotoFile) async {
         // Show recently viewed or prefetched images immediately.
         if let cached = ThumbnailService.cachedLargePreview(for: file) {
-            image = cached
-            isLoading = false
+            show(cached, of: file)
             prefetchNeighbors()
             return
         }
 
-        image = nil
+        // The other format of the same shot stays until this one is ready.
+        if imageShotID != currentShot.id {
+            image = nil
+        }
         isLoading = true
         let loaded = await ThumbnailService.largePreview(for: file)
         guard !Task.isCancelled else { return }
-        image = loaded
-        isLoading = false
+        show(loaded, of: file)
         if loaded != nil {
             prefetchNeighbors()
+        }
+    }
+
+    /// Shows a loaded picture. After a change of format, the zoomed area stays.
+    private func show(_ newImage: NSImage?, of file: PhotoFile) {
+        if let newImage, let image, imageShotID == currentShot.id, zoomScale > 1 {
+            let isRAW = file.kind == .raw
+            let factor = Self.zoomFactor(
+                fromRAW: isRAW ? newImage.size : image.size,
+                toDeveloped: isRAW ? image.size : newImage.size,
+                in: availableSize(in: canvasSize)
+            )
+            zoomScale = min(max(isRAW ? zoomScale / factor : zoomScale * factor, 1), maxZoom)
+        }
+        image = newImage
+        imageShotID = currentShot.id
+        isLoading = false
+        if newImage == nil {
+            resetZoom()
+        } else {
+            panOffset = clampedOffset(panOffset, in: canvasSize)
         }
     }
 
@@ -302,13 +339,9 @@ struct FullScreenViewer: View {
                 }
             }
             .padding(imagePadding)
-        } else if isLoading {
-            ProgressView()
-                .controlSize(.large)
-                .tint(.white)
-                .accessibilityLabel(isVideo ? "Loading video" : "Loading photo")
-        } else if isVideo {
-            // No poster; the player or the message above follows shortly.
+        } else if isLoading || isVideo {
+            // A video without a poster is followed shortly by the player or
+            // the message above.
             Color.clear
         } else {
             unavailablePreview(systemImage: "photo", description: "This photo could not be displayed.")
@@ -648,6 +681,25 @@ struct FullScreenViewer: View {
     }
 
     /// Keeps the zoomed image within its pannable bounds.
+    /// Space for the picture at 100 % zoom.
+    private func availableSize(in canvas: CGSize) -> CGSize {
+        CGSize(
+            width: max(canvas.width - imagePadding * 2, 1),
+            height: max(canvas.height - imagePadding * 2, 1)
+        )
+    }
+
+    private static func fitScale(of size: CGSize, in container: CGSize) -> CGFloat {
+        min(container.width / size.width, container.height / size.height)
+    }
+
+    /// Factor for the zoom that makes a JPEG or HEIF show its subject as large
+    /// as the RAW picture did. It is 1 unless the camera was set to another
+    /// aspect ratio: then it crops the middle out of the RAW picture.
+    static func zoomFactor(fromRAW raw: CGSize, toDeveloped developed: CGSize, in container: CGSize) -> CGFloat {
+        fitScale(of: developed, in: raw) * fitScale(of: raw, in: container) / fitScale(of: developed, in: container)
+    }
+
     private func clampedOffset(_ proposed: CGSize, in size: CGSize) -> CGSize {
         guard zoomScale > 1, size.width > 0, size.height > 0 else { return .zero }
 
@@ -655,12 +707,7 @@ struct FullScreenViewer: View {
         let maxY: CGFloat
 
         if let image, image.size.width > 0, image.size.height > 0 {
-            let availableWidth = max(size.width - imagePadding * 2, 1)
-            let availableHeight = max(size.height - imagePadding * 2, 1)
-            let fitScale = min(
-                availableWidth / image.size.width,
-                availableHeight / image.size.height
-            )
+            let fitScale = Self.fitScale(of: image.size, in: availableSize(in: size))
             let displayedWidth = image.size.width * fitScale * zoomScale
             let displayedHeight = image.size.height * fitScale * zoomScale
             maxX = max(0, (displayedWidth - size.width) / 2)

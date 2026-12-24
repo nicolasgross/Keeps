@@ -53,6 +53,59 @@ struct ViewerTests {
         await settle()
     }
 
+    @Test func switchingTheFormatKeepsTheZoomedArea() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        // The same stripe in both: green in the RAW picture, and blue in the
+        // 16:9 JPEG that the camera cropped out of it.
+        try writeStripe(.green, at: folder.appendingPathComponent("A.RW2"), height: 800)
+        try writeStripe(.blue, at: folder.appendingPathComponent("A.JPG"), height: 675)
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 1 })
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+
+        model.openShotID = try #require(model.shots.first?.id)
+        try #require(await TestSupport.waitUntil { stripeWidth(.blue, in: window) > 0 })
+        // Until the sidebar has slid out.
+        try? await Task.sleep(for: .milliseconds(600))
+        let fitted = stripeWidth(.blue, in: window)
+        for _ in 0..<4 {
+            press("+", in: window)
+            await settle()
+        }
+        let zoomed = stripeWidth(.blue, in: window)
+        #expect(zoomed > fitted * 2)
+
+        press("v", in: window)
+        #expect(await TestSupport.waitUntil { stripeWidth(.green, in: window) > 0 })
+        await settle()
+        #expect(abs(stripeWidth(.green, in: window) - zoomed) <= 3)
+        press("v", in: window)
+        #expect(await TestSupport.waitUntil { stripeWidth(.blue, in: window) > 0 })
+        await settle()
+        #expect(abs(stripeWidth(.blue, in: window) - zoomed) <= 3)
+    }
+
+    @Test func zoomFactorOnlyDependsOnDifferentAspectRatios() {
+        let raw = CGSize(width: 2560, height: 1707)
+        let tall = CGSize(width: 1000, height: 2000)
+        let wide = CGSize(width: 2000, height: 500)
+        // The same ratio, also at another size.
+        #expect(abs(FullScreenViewer.zoomFactor(fromRAW: raw, toDeveloped: raw, in: wide) - 1) < 0.001)
+        #expect(abs(FullScreenViewer.zoomFactor(
+            fromRAW: raw, toDeveloped: CGSize(width: 1500, height: 1000), in: wide
+        ) - 1) < 0.001)
+        // A 16:9 crop has the full width: it already fits a tall window alike,
+        // but is enlarged to fill the height of a wide one.
+        let cropped = CGSize(width: 1600, height: 900)
+        #expect(abs(FullScreenViewer.zoomFactor(fromRAW: raw, toDeveloped: cropped, in: tall) - 1) < 0.001)
+        #expect(abs(FullScreenViewer.zoomFactor(fromRAW: raw, toDeveloped: cropped, in: wide) - 0.84375) < 0.001)
+    }
+
     @Test func playerIsTransparentUntilItsFirstFrame() async throws {
         let folder = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.remove(folder) }
@@ -76,6 +129,33 @@ struct ViewerTests {
         window.orderFront(nil)
         window.layoutIfNeeded()
         return window
+    }
+
+    private enum StripeColor { case green, blue }
+
+    /// Writes a black picture, 1200 pixels wide, with a stripe in the middle.
+    private func writeStripe(_ color: StripeColor, at url: URL, height: Int) throws {
+        try TestSupport.writeImage(at: url, type: .jpeg, width: 1200, height: height) { context in
+            context.setFillColor(gray: 0, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 1200, height: height))
+            context.setFillColor(red: 0, green: color == .green ? 1 : 0, blue: color == .blue ? 1 : 0, alpha: 1)
+            context.fill(CGRect(x: 540, y: 0, width: 120, height: height))
+        }
+    }
+
+    /// Width in pixels of the stripe as the window draws it.
+    private func stripeWidth(_ color: StripeColor, in window: NSWindow) -> Int {
+        guard let view = window.contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return 0 }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return (0..<bitmap.pixelsWide).count { x in
+            guard let pixel = bitmap.colorAt(x: x, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.deviceRGB) else {
+                return false
+            }
+            return color == .green
+                ? pixel.greenComponent > 0.6 && pixel.blueComponent < 0.5
+                : pixel.blueComponent > 0.6 && pixel.greenComponent < 0.5
+        }
     }
 
     /// Lets SwiftUI finish the update, so the next key press meets its result.
