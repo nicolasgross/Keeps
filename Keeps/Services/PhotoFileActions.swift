@@ -64,7 +64,7 @@ enum PhotoFileActions {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Export"
-        panel.message = "Choose a folder to copy \(fileCount) files into."
+        panel.message = "Choose a folder to copy \(fileCount.counted("file")) into."
         return panel.runModal() == .OK ? panel.url : nil
     }
 

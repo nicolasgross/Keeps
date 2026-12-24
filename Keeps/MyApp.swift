@@ -190,13 +190,13 @@ struct KeepsFileCommands: Commands {
         }
 
         CommandGroup(after: .importExport) {
-            Button("Import Keeps") {
+            Button("Import Keeps into Photos") {
                 model.importSelected()
             }
             .keyboardShortcut("i", modifiers: [.command, .shift])
             .disabled(!canTransferKeeps)
 
-            Button("Export Keeps…") {
+            Button("Export Keeps to Folder…") {
                 exportKeeps()
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])

@@ -177,34 +177,25 @@ struct SelectedPhotosView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
             Button("Clear Keeps", role: .destructive) {
                 model.clearPicks()
             }
+            .fixedSize()
             .disabled(shots.isEmpty || model.isTransferring)
-            Button {
-                chooseExportFolder(fileCount: filesToImport.count)
-            } label: {
-                if model.isExporting {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Label("Export…", systemImage: "square.and.arrow.up")
+            Spacer()
+            // Two ways to save the same files, so both name where they go. The
+            // number of files is in the summary, and progress in the overlay.
+            Group {
+                Button("Export to Folder…", systemImage: "folder") {
+                    chooseExportFolder(fileCount: filesToImport.count)
                 }
-            }
-            .help("Copy the kept files to a folder instead of importing into Photos (⇧⌘E)")
-            .disabled(filesToImport.isEmpty || model.isTransferring)
-            Button {
-                model.importSelected()
-            } label: {
-                if model.isImporting {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Label("Import (\(filesToImport.count))", systemImage: "photo.badge.plus")
+                .help("Copy the files to a folder you choose (⇧⌘E)")
+                Button("Import into Photos", systemImage: "photo") {
+                    model.importSelected()
                 }
+                .help("Add the files to the album “\(model.effectiveAlbumTitle)” in Photos (⇧⌘I)")
             }
-            .help("Import the kept files into Photos (⇧⌘I)")
+            .fixedSize()
             .disabled(filesToImport.isEmpty || model.isTransferring)
         }
         .padding(16)
