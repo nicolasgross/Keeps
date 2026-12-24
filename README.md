@@ -1,20 +1,20 @@
 <div align="center">
   <img src="Keeps/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" alt="Keeps app icon">
   <h1>Keeps</h1>
-  <p>Pick the best photos from an SD card or folder and import only those into Apple Photos or to another folder.</p>
+  <p>Pick the best photos from an SD card or folder and import only those into Apple Photos or copy to another folder.</p>
 </div>
 
 ## How it works
 
 ### 1. Browse
 
-Insert an SD card or add a folder, and mark the photos you want with a heart. RAW and JPEG files of the same photo appear as one.
+Insert an SD card or add a folder, and mark the photos you want to keep with a heart. RAW and JPEG files of the same photo appear as one.
 
 ![Thumbnails of a folder, five photos marked with a heart](docs/1-browse.png)
 
 ### 2. Take a closer look
 
-Open a photo to zoom in, compare its RAW and JPEG versions and see its camera details.
+Open a photo to zoom in, compare its RAW and JPEG versions and look at EXIF data.
 
 ![A photo filling the window, with its format choices below](docs/2-viewer.png)
 
