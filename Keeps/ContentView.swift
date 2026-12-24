@@ -21,6 +21,7 @@ struct ContentView: View {
     /// The sidebar button is only for the gallery. After the viewer closes, it
     /// returns once the sidebar is in place, so it doesn't push the title aside.
     @State private var showsSidebarButton = true
+    private let sidebarWidth: CGFloat = 220
 
     /// The sidebar belongs to the gallery: it returns as the user left it when
     /// the viewer closes, and showing it closes the viewer.
@@ -49,7 +50,7 @@ struct ContentView: View {
             sidebar
                 .toolbar(removing: showsSidebarButton ? nil : .sidebarToggle)
                 // Must stay the last modifier, or the split view ignores it.
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+                .navigationSplitViewColumnWidth(min: 180, ideal: sidebarWidth)
         } detail: {
             // Transfers keep running while the user moves between sources, so
             // their progress and results are shown here for every destination.
@@ -59,13 +60,12 @@ struct ContentView: View {
                 }
                 .navigationTitle(detailTitle)
                 .navigationSubtitle(detailSubtitle)
-                // Wide enough for the viewer's controls. This belongs here and
-                // not on the split view: there, macOS adds the sidebar's width
-                // while it slides in, runs out of space and briefly moves the
-                // sidebar button into the toolbar's overflow menu.
-                .frame(minWidth: 700)
+                // Also needed here, not only on the split view: otherwise
+                // macOS runs out of space while the sidebar slides in and
+                // briefly moves its button into the toolbar's overflow menu.
+                .frame(minWidth: FullScreenViewer.minWidth - sidebarWidth)
         }
-        .frame(minHeight: 300)
+        .frame(minWidth: FullScreenViewer.minWidth, minHeight: 300)
         .overlay(alignment: .top) {
             if let notice = model.statusNotice {
                 StatusToastView(notice: notice)

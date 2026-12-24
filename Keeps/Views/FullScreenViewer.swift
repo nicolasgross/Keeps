@@ -17,6 +17,10 @@ struct FullScreenViewer: View {
     let openShot: Shot
     var onClose: () -> Void = {}
 
+    /// Leaves room for the position label beside the player's controls, which
+    /// are centered and up to 750 points wide.
+    static let minWidth: CGFloat = 960
+
     private let imagePadding: CGFloat = 16
     private let maxZoom: CGFloat = 8
     private let doubleClickZoom: CGFloat = 2.5
@@ -123,8 +127,9 @@ struct FullScreenViewer: View {
                             .padding(.vertical, 4)
                             .background(.black.opacity(0.6), in: Capsule())
                             .padding(12)
-                            // Above the player's controls, which can span the whole width.
-                            .padding(.bottom, isVideo ? 52 : 0)
+                            // Above the player's controls while the info sidebar
+                            // leaves no room beside them.
+                            .padding(.bottom, isVideo && geometry.size.width < Self.minWidth ? 52 : 0)
                             .accessibilityLabel("\(isVideo ? "Video" : "Photo") \(positionLabel)")
                     }
                     .onAppear {

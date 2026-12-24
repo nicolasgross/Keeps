@@ -106,6 +106,42 @@ struct ViewerTests {
         #expect(abs(FullScreenViewer.zoomFactor(fromRAW: raw, toDeveloped: cropped, in: wide) - 0.84375) < 0.001)
     }
 
+    @Test func smallestWindowHasRoomForTheVideoControls() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        try await TestSupport.writeVideo(at: folder.appendingPathComponent("A.MOV"))
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 1 })
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+
+        window.setContentSize(NSSize(width: 600, height: 500))
+        await settle()
+        let width = window.frame.width
+        #expect(width == FullScreenViewer.minWidth)
+
+        model.openShotID = try #require(model.shots.first?.id)
+        #expect(await TestSupport.waitUntil {
+            window.contentView?.firstSubview(of: AVPlayerView.self) != nil
+        })
+        // Until the sidebar has slid out.
+        try? await Task.sleep(for: .milliseconds(600))
+        let playerView = try #require(window.contentView?.firstSubview(of: AVPlayerView.self))
+        // All but the padding around the video.
+        #expect(playerView.frame.width == width - 32)
+
+        // Neither the info sidebar nor the returning sidebar widens the window.
+        model.showsPhotoInfo = true
+        await settle()
+        #expect(window.frame.width == width)
+        model.openShotID = nil
+        try? await Task.sleep(for: .milliseconds(600))
+        #expect(window.frame.width == width)
+    }
+
     @Test func playerIsTransparentUntilItsFirstFrame() async throws {
         let folder = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.remove(folder) }
