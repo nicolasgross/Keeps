@@ -159,6 +159,21 @@ struct MediaDecodingTests {
         #expect(frame.height == 64)
     }
 
+    @Test func cachesThumbnailsWhereTheyAreNotBackedUp() async throws {
+        let folder = try TestSupport.makeTemporaryDirectory("ThumbnailCache")
+        defer { TestSupport.remove(folder) }
+        let url = folder.appendingPathComponent("A.JPG")
+        try TestSupport.writeImage(at: url, type: .jpeg, width: 60, height: 40) { _ in }
+        let file = PhotoFile(url: url, kind: .jpeg, fileSize: nil)
+
+        _ = try #require(await ThumbnailService.thumbnail(for: file))
+        let caches = URL.cachesDirectory.appendingPathComponent("de.nicolasgross.Keeps/Thumbnails")
+        let name = ThumbnailService.cacheKey(for: file, cacheName: "thumb")
+        let cached = caches.appendingPathComponent("\(name).jpg")
+        defer { try? FileManager.default.removeItem(at: cached) }
+        #expect(FileManager.default.fileExists(atPath: cached.path))
+    }
+
     @Test func unreadableVideoHasNoFrame() async throws {
         let root = try TestSupport.makeTemporaryDirectory("MediaUnreadable")
         defer { TestSupport.remove(root) }

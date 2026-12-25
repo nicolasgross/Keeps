@@ -13,6 +13,7 @@ cask "keeps" do
 
   zap trash: [
     "~/Library/Application Support/Keeps",
+    "~/Library/Caches/de.nicolasgross.Keeps",
     "~/Library/Preferences/de.nicolasgross.Keeps.plist",
   ]
 end

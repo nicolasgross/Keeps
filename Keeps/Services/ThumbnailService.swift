@@ -28,14 +28,15 @@ nonisolated enum ThumbnailService {
         }
     }
 
-    private static let cacheRoot = KeepsStore.supportDirectory
+    /// In the Caches folder, which Time Machine doesn't back up.
+    private static let cacheRoot = FileManager.default
+        .urls(for: .cachesDirectory, in: .userDomainMask).first!
+        .appendingPathComponent(Bundle.main.bundleIdentifier!, isDirectory: true)
         .appendingPathComponent("Thumbnails", isDirectory: true)
 
-    /// Previous app name's cache location, removed when clearing the cache.
-    private static let legacyCacheRoot: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("LumixCardImporter/Thumbnails", isDirectory: true)
-    }()
+    /// Earlier location of the cache, which was backed up.
+    private static let legacyCacheRoot = KeepsStore.supportDirectory
+        .appendingPathComponent("Thumbnails", isDirectory: true)
 
     /// Caps for the on-disk thumbnail/preview cache.
     private static let maxDiskCacheBytes: Int64 = 512 * 1024 * 1024
@@ -181,7 +182,6 @@ nonisolated enum ThumbnailService {
     /// files until the cache fits under `maxDiskCacheBytes`.
     private static func enforceCacheLimits() {
         let fileManager = FileManager.default
-        // Drop the legacy app-name cache once the new location is in use.
         try? fileManager.removeItem(at: legacyCacheRoot)
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         guard let urls = try? fileManager.contentsOfDirectory(
