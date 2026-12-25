@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Brief, non-modal status message shown over the content and dismissed
-/// automatically. Failures still use alerts; successes use this toast.
+/// automatically. Failed transfers are reported in the transfer sheet instead.
 struct StatusToastView: View {
     let notice: StatusNotice
 

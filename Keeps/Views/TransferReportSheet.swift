@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Sheet describing a partly failed import or export, listing every problem file.
+/// Last step of the transfer sheet after a failed or partly failed import or
+/// export, listing every problem file.
 struct TransferReportSheet: View {
     let report: TransferReport
     /// Heading above the problem list, such as “Not Imported”.
@@ -37,7 +38,6 @@ struct TransferReportSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 460)
         .onExitCommand {
             dismiss()
         }

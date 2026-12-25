@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Shared modal progress feedback for imports and exports.
-struct TransferProgressOverlay: View {
+/// Progress step of the transfer sheet, shared by imports and exports.
+struct TransferProgressView: View {
     enum Progress {
         case indeterminate
         case determinate(completed: Int, total: Int)
@@ -36,12 +36,12 @@ struct TransferProgressOverlay: View {
 
             if let onCancel {
                 Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
                     .help(cancelHelp)
             }
         }
-        .frame(maxWidth: 280)
+        .frame(maxWidth: .infinity)
         .padding(24)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
     }
 }

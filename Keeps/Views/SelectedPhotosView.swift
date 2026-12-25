@@ -171,7 +171,7 @@ struct SelectedPhotosView: View {
             }
             Spacer()
             // Two ways to save the same files, so both name where they go. The
-            // number of files is in the summary, and progress in the overlay.
+            // number of files is in the summary, and progress in the sheet.
             Group {
                 Button("Export to Folder…", systemImage: "folder") {
                     chooseExportFolder(fileCount: filesToImport.count)

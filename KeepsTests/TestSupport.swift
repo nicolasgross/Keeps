@@ -220,6 +220,8 @@ nonisolated final class FakeLibrary: PhotoImportLibrary, @unchecked Sendable {
     var albums: [String] = []
     /// Calls before an import, in order.
     var requests: [String] = []
+    /// Holds transactions back until it is false or the import is cancelled.
+    var isHeld = false
     var accessError: Error?
     var albumCheckError: Error?
     var albumAddError: Error?
@@ -245,6 +247,9 @@ nonisolated final class FakeLibrary: PhotoImportLibrary, @unchecked Sendable {
         let photos = items.map { $0.files.map(\.url.lastPathComponent) }
         // One entry per photo; a pair reads "a.jpg+a.cr3".
         transactions.append(photos.map { $0.joined(separator: "+") })
+        while isHeld, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         onTransaction?()
         if photos.joined().contains(where: { $0.hasPrefix("bad") }) { throw CocoaError(.fileReadCorruptFile) }
         let ids: [String?] = photos.map { names in

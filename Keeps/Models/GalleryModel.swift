@@ -246,9 +246,6 @@ final class GalleryModel {
     var lastImportSummary: String?
     /// Set while the import sheet asks for the album.
     var importChoice: ImportChoice?
-    /// Whether the window that shows the import sheet is open. The app keeps
-    /// running without it.
-    var isWindowOpen = false
     /// True while Photos is asked for access and albums, before the sheet.
     private var isPreparingImportChoice = false
     private var importTask: Task<Void, Never>?
@@ -265,11 +262,16 @@ final class GalleryModel {
     /// True from asking for the import sheet until it is gone.
     var isChoosingImportAlbum: Bool { isPreparingImportChoice || importChoice != nil }
 
-    /// Whether the import sheet can come up: there is a window with something
-    /// to import and no other sheet or alert in it.
+    /// Whether the transfer sheet is up: with the album choice, the progress
+    /// of an import or export, or what went wrong with it.
+    var isShowingTransferSheet: Bool {
+        importChoice != nil || isTransferring
+            || importError != nil || importResult != nil || exportResult != nil
+    }
+
+    /// Whether the sheet can come up to ask for the album.
     private var canShowImportChoice: Bool {
-        isWindowOpen && !isTransferring && !filesToImport.isEmpty
-            && importError == nil && importResult == nil && exportResult == nil
+        !isShowingTransferSheet && !filesToImport.isEmpty
     }
 
     /// Where imports go; tests pass a stand-in for Photos.
@@ -1243,7 +1245,7 @@ final class GalleryModel {
     /// Opens the import sheet with the albums in Photos, if it can come up
     /// (see `canShowImportChoice`).
     func chooseImportAlbum() {
-        guard !isChoosingImportAlbum, canShowImportChoice else { return }
+        guard !isPreparingImportChoice, canShowImportChoice else { return }
         isPreparingImportChoice = true
         Task { [weak self, photoLibrary] in
             do {
@@ -1252,7 +1254,7 @@ final class GalleryModel {
                 let albums = await runInBackground(priority: .userInitiated) {
                     photoLibrary.albumTitles()
                 }
-                // The window may have closed or shown something else meanwhile.
+                // The sheet may show something else by now.
                 if self?.canShowImportChoice == true {
                     self?.importChoice = ImportChoice(albums: albums)
                 }
@@ -1265,9 +1267,23 @@ final class GalleryModel {
 
     /// Closes the import sheet and imports into the album chosen there.
     func confirmImport(toAlbum title: String) {
+        // The import starts right away, so the sheet stays up for it.
         importChoice = nil
         albumTitle = PhotoImporter.albumTitle(from: title)
         importSelected()
+    }
+
+    /// Closes the sheet's album choice or report. A running transfer stays.
+    func dismissTransferSheet() {
+        importChoice = nil
+        clearTransferReports()
+    }
+
+    /// Forgets the outcome of earlier transfers, which the sheet would show.
+    private func clearTransferReports() {
+        importError = nil
+        importResult = nil
+        exportResult = nil
     }
 
     func importSelected() {
@@ -1284,8 +1300,7 @@ final class GalleryModel {
         let references = savedReferences(for: pickedShotList)
 
         isImporting = true
-        importError = nil
-        importResult = nil
+        clearTransferReports()
         lastImportSummary = nil
         importCompleted = 0
         importTotal = toImport.count
@@ -1411,7 +1426,7 @@ final class GalleryModel {
         isExporting = true
         exportCompleted = 0
         exportTotal = files.count
-        exportResult = nil
+        clearTransferReports()
 
         exportTask = Task { [weak self] in
             let result = await PhotoFileActions.export(files, to: directory) { completed, total in

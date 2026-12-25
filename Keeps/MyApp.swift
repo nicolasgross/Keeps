@@ -9,10 +9,15 @@ import AppKit
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup {
+        Window("Keeps", id: "main") {
             ContentView(model: model)
                 .onAppear {
                     appDelegate.model = model
+                }
+                // Closing the only main window quits the app. By itself, SwiftUI
+                // would keep it running while Help or Settings is open.
+                .onDisappear {
+                    NSApp.terminate(nil)
                 }
         }
         .defaultSize(width: 1120, height: 720)
@@ -44,8 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: GalleryModel?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // All windows share one model, so tabs would only repeat the same
-        // content. This also removes the tab items from the View menu.
+        // Every window shows something else, so tabs are of no use. This also
+        // removes the tab items from the View menu.
         NSWindow.allowsAutomaticWindowTabbing = false
     }
 
@@ -194,7 +199,7 @@ struct KeepsFileCommands: Commands {
                 model.chooseImportAlbum()
             }
             .keyboardShortcut("i", modifiers: [.command, .shift])
-            .disabled(!canTransferKeeps || !model.isWindowOpen)
+            .disabled(!canTransferKeeps)
 
             Button("Export Keeps to Folder…") {
                 exportKeeps()

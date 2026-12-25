@@ -23,8 +23,6 @@ struct ImportFlowTests {
         for shot in model.sortedShots {
             model.togglePick(shot)
         }
-        // As the window does, without which no import sheet opens.
-        model.isWindowOpen = true
         try await body(model)
         model.selectVolume(nil)
     }
@@ -248,24 +246,6 @@ struct ImportFlowTests {
         }
     }
 
-    @Test func noSheetOpensWithoutAWindow() async throws {
-        let fake = FakeLibrary()
-        try await withModel(keeping: ["A.JPG"], fake: fake) { model in
-            model.isWindowOpen = false
-            model.chooseImportAlbum()
-            #expect(!model.isChoosingImportAlbum)
-
-            // The window closes while Photos is asked.
-            model.isWindowOpen = true
-            fake.onAccessRequest = { MainActor.assumeIsolated { model.isWindowOpen = false } }
-            model.chooseImportAlbum()
-            try #require(await TestSupport.waitUntil { !model.isChoosingImportAlbum })
-
-            #expect(model.importChoice == nil)
-            #expect(fake.requests == ["access", "albums"])
-        }
-    }
-
     @Test func noSheetOpensOverAReportThatCameUpMeanwhile() async throws {
         let fake = FakeLibrary()
         try await withModel(keeping: ["A.JPG"], fake: fake) { model in
@@ -301,6 +281,27 @@ struct ImportFlowTests {
             model.exportSelected(to: destination)
             #expect(model.isExporting)
             try #require(await TestSupport.waitUntil { !model.isExporting })
+        }
+    }
+
+    @Test func dismissingTheSheetForgetsTheReportButKeepsATransfer() async throws {
+        let fake = FakeLibrary()
+        let destination = try TestSupport.makeTemporaryDirectory("ExportOverReport")
+        defer { TestSupport.remove(destination) }
+        try await withModel(keeping: ["bad.JPG"], fake: fake) { model in
+            #expect(!model.isShowingTransferSheet)
+            try await runImport(of: model)
+            #expect(model.importResult != nil)
+            #expect(model.isShowingTransferSheet)
+
+            // The menu can start an export while the report is up.
+            model.exportSelected(to: destination)
+            #expect(model.importResult == nil)
+            model.dismissTransferSheet()
+            #expect(model.isExporting)
+            #expect(model.isShowingTransferSheet)
+            try #require(await TestSupport.waitUntil { !model.isExporting })
+            #expect(!model.isShowingTransferSheet)
         }
     }
 

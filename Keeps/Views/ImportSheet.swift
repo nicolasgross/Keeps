@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Sheet asking for the album in Photos before the Keeps are imported.
+/// First step of the transfer sheet for an import: asks for the album in Photos.
 struct ImportSheet: View {
     /// An existing album, or one to be created.
     enum AlbumSelection: Hashable {
@@ -79,7 +79,6 @@ struct ImportSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 400)
         .onChange(of: selection) { _, selection in
             if selection == .new {
                 isNameFocused = true

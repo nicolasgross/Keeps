@@ -471,10 +471,7 @@ struct ViewerTests {
         let folder = try TestSupport.makeTemporaryDirectory()
         defer { TestSupport.remove(folder) }
         let fake = FakeLibrary()
-        let model = try await TestSupport.makeModel(
-            showing: ["A.JPG"], in: folder, defaults: defaults, photoLibrary: fake
-        )
-        model.togglePick(try #require(model.shots.first))
+        let model = try await makeModel(keeping: ["A.JPG"], in: folder, defaults: defaults, fake: fake)
         let window = makeWindow(ContentView(model: model))
         defer { window.close() }
         await settle()
@@ -488,6 +485,143 @@ struct ViewerTests {
 
         #expect(await TestSupport.waitUntil { fake.albumTitle == "Keeps" && !model.isImporting })
         #expect(await TestSupport.waitUntil { window.attachedSheet == nil })
+        model.selectVolume(nil)
+    }
+
+    @Test func oneSheetLeadsFromTheAlbumThroughTheProgressToTheReport() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let fake = FakeLibrary()
+        fake.isHeld = true
+        let model = try await makeModel(keeping: ["A.JPG", "bad.JPG"], in: folder, defaults: defaults, fake: fake)
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+
+        model.chooseImportAlbum()
+        try #require(await TestSupport.waitUntil { window.attachedSheet != nil })
+        await settle()
+        let sheet = try #require(window.attachedSheet)
+        let width = sheet.frame.width
+
+        model.confirmImport(toAlbum: "Trip")
+        await settle()
+        #expect(model.isImporting)
+        #expect(window.attachedSheet === sheet)
+        #expect(sheet.frame.width == width)
+        // The window can't be closed, which would quit the app.
+        window.performClose(nil)
+        await settle()
+        #expect(window.isVisible)
+        #expect(window.attachedSheet === sheet)
+
+        fake.isHeld = false
+        #expect(await TestSupport.waitUntil { !model.isImporting })
+        await settle()
+        #expect(model.importResult != nil)
+        #expect(window.attachedSheet === sheet)
+        #expect(sheet.frame.width == width)
+
+        // Done closes it.
+        #expect(sheet.performKeyEquivalent(with: try #require(keyDown("\r", keyCode: 36, in: sheet))))
+        #expect(await TestSupport.waitUntil { window.attachedSheet == nil })
+        #expect(model.importResult == nil)
+        model.selectVolume(nil)
+    }
+
+    @Test(arguments: [false, true])
+    func theSheetClosesWithAFinishedOrCancelledImport(isCancelled: Bool) async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let fake = FakeLibrary()
+        fake.isHeld = true
+        // A video is a batch of its own, so there is one left to cancel.
+        let model = try await makeModel(keeping: ["A.JPG", "B.MOV"], in: folder, defaults: defaults, fake: fake)
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+
+        model.importSelected()
+        try #require(await TestSupport.waitUntil { window.attachedSheet != nil })
+        await settle()
+        if isCancelled {
+            // Esc presses Cancel.
+            let sheet = try #require(window.attachedSheet)
+            #expect(sheet.performKeyEquivalent(with: try #require(keyDown("\u{1b}", keyCode: 53, in: sheet))))
+        } else {
+            fake.isHeld = false
+        }
+
+        #expect(await TestSupport.waitUntil { !model.isImporting && window.attachedSheet == nil })
+        #expect(model.statusNotice?.kind == (isCancelled ? .cancellation : .success))
+        model.selectVolume(nil)
+    }
+
+    @Test func aVeryShortExportLeavesNoSheetOpen() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let destination = try TestSupport.makeTemporaryDirectory("ShortExport")
+        defer { TestSupport.remove(destination) }
+        let model = try await makeModel(keeping: ["A.JPG"], in: folder, defaults: defaults, fake: FakeLibrary())
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+
+        model.exportSelected(to: destination)
+        #expect(await TestSupport.waitUntil { !model.isExporting })
+        await settle()
+        #expect(await TestSupport.waitUntil { window.attachedSheet == nil })
+        #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent("A.JPG").path))
+        model.selectVolume(nil)
+    }
+
+    @Test func anImportThatFailsAtOnceKeepsItsReportOnScreen() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await makeModel(keeping: ["bad.JPG"], in: folder, defaults: defaults, fake: FakeLibrary())
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+
+        model.importSelected()
+        #expect(await TestSupport.waitUntil { !model.isImporting })
+        await settle()
+        #expect(model.importResult != nil)
+        #expect(window.attachedSheet != nil)
+        model.dismissTransferSheet()
+        #expect(await TestSupport.waitUntil { window.attachedSheet == nil })
+        model.selectVolume(nil)
+    }
+
+    @Test func refusedAccessIsShownInTheSheet() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let fake = FakeLibrary()
+        fake.accessError = PhotoImporterError.libraryNotAvailable
+        let model = try await makeModel(keeping: ["A.JPG"], in: folder, defaults: defaults, fake: fake)
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+
+        model.chooseImportAlbum()
+        try #require(await TestSupport.waitUntil { window.attachedSheet != nil })
+        await settle()
+        #expect(model.importError != nil)
+
+        let sheet = try #require(window.attachedSheet)
+        #expect(sheet.performKeyEquivalent(with: try #require(keyDown("\r", keyCode: 36, in: sheet))))
+        #expect(await TestSupport.waitUntil { window.attachedSheet == nil })
+        #expect(model.importError == nil)
         model.selectVolume(nil)
     }
 
@@ -554,6 +688,19 @@ struct ViewerTests {
         try await TestSupport.makeModel(
             showing: names.map { "\($0).JPG" }, in: folder, defaults: defaults, photoLibrary: FakeLibrary()
         )
+    }
+
+    /// A model showing a folder with these files, all of them kept.
+    private func makeModel(
+        keeping fileNames: [String], in folder: URL, defaults: UserDefaults, fake: FakeLibrary
+    ) async throws -> GalleryModel {
+        let model = try await TestSupport.makeModel(
+            showing: fileNames, in: folder, defaults: defaults, photoLibrary: fake
+        )
+        for shot in model.shots {
+            model.togglePick(shot)
+        }
+        return model
     }
 
     private func makeWindow(_ content: some View) -> NSWindow {

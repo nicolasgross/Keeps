@@ -51,12 +51,7 @@ struct ContentView: View {
                 // Must stay the last modifier, or the split view ignores it.
                 .navigationSplitViewColumnWidth(min: 180, ideal: sidebarWidth)
         } detail: {
-            // Transfers keep running while the user moves between sources, so
-            // their progress and results are shown here for every destination.
             detail
-                .overlay {
-                    transferOverlay
-                }
                 .navigationTitle(detailTitle)
                 .navigationSubtitle(detailSubtitle)
                 // The minimum belongs to this column. On the whole split view,
@@ -102,37 +97,17 @@ struct ContentView: View {
                 }
             }
         }
-        .alert(importErrorReport.title, isPresented: Binding(
-            get: { model.importError != nil },
-            set: { isPresented in
-                if !isPresented {
-                    model.importError = nil
-                }
-            }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(importErrorReport.summary)
-        }
         .sheet(isPresented: Binding(
-            get: { model.importResult != nil || model.exportResult != nil },
+            get: { model.isShowingTransferSheet },
             set: { isPresented in
                 if !isPresented {
-                    model.importResult = nil
-                    model.exportResult = nil
+                    model.dismissTransferSheet()
                 }
             }
         )) {
-            TransferReportSheet(
-                report: transferReport,
-                problemsTitle: model.importResult != nil ? "Not Imported" : "Not Exported"
-            )
-        }
-        .sheet(item: $model.importChoice) { choice in
-            ImportSheet(model: model, albums: choice.albums)
+            TransferSheet(model: model)
         }
         .onAppear {
-            model.isWindowOpen = true
             model.startMonitoring()
             model.undoManager = undoManager
         }
@@ -146,10 +121,6 @@ struct ContentView: View {
             updateSidebarForViewer()
         }
         .onDisappear {
-            // The model outlives the window, which reopens with the gallery.
-            model.openShotID = nil
-            model.isWindowOpen = false
-            model.importChoice = nil
             model.stopMonitoring()
         }
         .onChange(of: model.statusNotice) { _, notice in
@@ -415,44 +386,6 @@ struct ContentView: View {
             return ""
         }
         return model.shots.countSummary
-    }
-
-    // MARK: Transfer feedback
-
-    @ViewBuilder
-    private var transferOverlay: some View {
-        if model.isImporting {
-            ImportProgressOverlay(model: model)
-        } else if model.isExporting {
-            TransferProgressOverlay(
-                title: "Exporting \(model.exportCompleted) of \(model.exportTotal)…",
-                progress: .determinate(
-                    completed: model.exportCompleted,
-                    total: model.exportTotal
-                ),
-                cancelHelp: "Stop exporting before the next file",
-                onCancel: { model.cancelExport() }
-            )
-        }
-    }
-
-    /// Report shown in the transfer sheet: the import outcome, else the export outcome.
-    private var transferReport: TransferReport {
-        if model.importResult != nil {
-            return importReport
-        }
-        if let result = model.exportResult {
-            return TransferReportFormatter.exportReport(result)
-        }
-        return TransferReport(title: "", summary: "", problems: [])
-    }
-
-    private var importReport: TransferReport {
-        TransferReportFormatter.importReport(error: nil, result: model.importResult)
-    }
-
-    private var importErrorReport: TransferReport {
-        TransferReportFormatter.importReport(error: model.importError, result: nil)
     }
 
     // MARK: Refresh

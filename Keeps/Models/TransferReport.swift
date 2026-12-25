@@ -8,7 +8,7 @@ struct TransferReport {
     let problems: [String]
 }
 
-/// Formats import and export outcomes the same way for alerts and sheets.
+/// Formats import and export outcomes the same way.
 enum TransferReportFormatter {
     static func importReport(error: String?, result: PhotoImportResult?) -> TransferReport {
         if let error {
