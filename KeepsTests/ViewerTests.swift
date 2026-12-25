@@ -363,6 +363,108 @@ struct ViewerTests {
         await settle()
     }
 
+    @Test func keepingInTheViewerAndGridWithTheNotKeptFilter() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await makeModel(showing: ["A", "B", "C"], in: folder, defaults: defaults)
+        model.keepFilter = .notKept
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+        var shown: String? { model.sortedShots.first { $0.id == model.openShotID }?.baseName }
+        var current: String? { model.sortedShots.first { $0.id == model.galleryCurrentShotID }?.baseName }
+        var picked: [String] { model.pickedShotList.map(\.baseName) }
+
+        model.openViewer(for: model.sortedShots[0].id)
+        // The viewer takes the keyboard shortly after it appears.
+        try #require(await TestSupport.waitUntil {
+            press("p", in: window)
+            await settle()
+            return picked == ["A"]
+        })
+        // The kept photo stays on screen, and browsing goes on from it.
+        #expect(shown == "A")
+        press("l", in: window)
+        #expect(await TestSupport.waitUntil { shown == "B" })
+        await settle()
+        press("h", in: window)
+        #expect(await TestSupport.waitUntil { shown == "A" })
+        await settle()
+
+        press("\u{1b}", keyCode: 53, in: window)
+        #expect(await TestSupport.waitUntil { model.openShotID == nil })
+        await settle()
+        #expect(model.sortedShots.map(\.baseName) == ["B", "C"])
+        #expect(current == "B")
+
+        // Space keeps one photo after another until none are left.
+        #expect(await TestSupport.waitUntil {
+            press(" ", keyCode: 49, in: window)
+            return current == "C"
+        })
+        await settle()
+        press(" ", keyCode: 49, in: window)
+        #expect(await TestSupport.waitUntil { model.sortedShots.isEmpty })
+        await settle()
+        #expect(picked == ["A", "B", "C"])
+
+        // The grid that returns has the keyboard again.
+        model.togglePick(try #require(model.pickedShotList.first))
+        model.togglePick(try #require(model.pickedShotList.first))
+        await settle()
+        #expect(await TestSupport.waitUntil {
+            press("l", in: window)
+            return current == "A"
+        })
+        await settle()
+
+        // So does one that was emptied by keeping in the viewer.
+        model.togglePick(try #require(model.shots.first { $0.baseName == "B" }))
+        await settle()
+        let last = try #require(model.sortedShots.first)
+        model.openViewer(for: last.id)
+        await settle()
+        model.togglePickForCommandShots()
+        #expect(await TestSupport.waitUntil {
+            press("\u{1b}", keyCode: 53, in: window)
+            return model.openShotID == nil
+        })
+        await settle()
+        #expect(model.sortedShots.isEmpty)
+        model.togglePick(last)
+        await settle()
+        #expect(await TestSupport.waitUntil {
+            press("l", in: window)
+            return current == "A"
+        })
+    }
+
+    @Test func aReturningGridLeavesTheKeyboardWhereItWas() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await makeModel(showing: ["A", "B"], in: folder, defaults: defaults)
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+
+        // The keyboard is in the sidebar, as after a click there.
+        let sidebar = try #require(window.contentView?.firstSubview(of: NSTableView.self))
+        #expect(window.makeFirstResponder(sidebar))
+        await settle()
+        // There are no videos, so the grid goes and comes back.
+        model.mediaFilter = .videos
+        await settle()
+        model.mediaFilter = .all
+        await settle()
+        press("l", in: window)
+        await settle()
+        #expect(model.galleryCurrentShotID == nil)
+    }
+
     @Test func bothGridsShowTheSameNumberOfPhotosPerRow() async throws {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

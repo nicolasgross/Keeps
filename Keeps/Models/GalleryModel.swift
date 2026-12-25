@@ -77,6 +77,18 @@ final class GalleryModel {
         }
     }
 
+    /// Narrows the gallery to kept or not kept shots, together with
+    /// `mediaFilter`. Not persisted, for the same reason.
+    var keepFilter: KeepFilter = .all {
+        didSet {
+            sortedShotsCache = nil
+            pruneGallerySelection()
+        }
+    }
+
+    /// Whether any filter may hide shots.
+    var isFiltering: Bool { mediaFilter != .all || keepFilter != .all }
+
     /// Supported range for the gallery thumbnail width, in points.
     static let thumbnailSizeRange: ClosedRange<Double> = 100...400
 
@@ -111,7 +123,25 @@ final class GalleryModel {
 
     /// Shot open in the viewer, in either grid. Cleared when the card or
     /// folder changes; a refresh keeps it open.
-    var openShotID: Shot.ID?
+    var openShotID: Shot.ID? {
+        didSet {
+            if openShotID == nil {
+                guard viewerPicks != nil else { return }
+                viewerPicks = nil
+                // Picks changed in the viewer may hide selected shots now.
+                pruneGallerySelection()
+            } else if viewerPicks == nil {
+                viewerPicks = pickedShots
+            }
+        }
+    }
+    /// The picks as they were when the viewer opened. `keepFilter` goes by
+    /// these until it closes, so keeping the shown photo doesn't remove it.
+    private var viewerPicks: Set<Shot.ID>? {
+        didSet {
+            if keepFilter != .all { sortedShotsCache = nil }
+        }
+    }
     /// Whether the user has hidden the sidebar. Persisted across launches,
     /// because macOS also restores a sidebar that only the viewer had hidden.
     var isSidebarHidden = false {
@@ -176,7 +206,10 @@ final class GalleryModel {
 
     /// Shots marked with a heart, across all scanned locations.
     var pickedShots: Set<Shot.ID> = [] {
-        didSet { scheduleKeepsSave() }
+        didSet {
+            if keepFilter != .all, viewerPicks == nil { sortedShotsCache = nil }
+            scheduleKeepsSave()
+        }
     }
 
     /// Per-shot import mode overrides; shots without an entry use the default.
@@ -271,7 +304,7 @@ final class GalleryModel {
         }
     }
 
-    /// Shots that pass the media filter, in the current sort order and
+    /// Shots that pass both filters, in the current sort order and
     /// direction. Shots whose date has not loaded yet always fall to the end,
     /// regardless of direction.
     var sortedShots: [Shot] {
@@ -279,12 +312,15 @@ final class GalleryModel {
         // is read, and SwiftUI views would otherwise stop updating.
         let shots = shots
         let filter = mediaFilter
+        let keepFilter = keepFilter
+        // Not read without a Keeps filter, so that keeping updates no list.
+        let picks = keepFilter == .all ? [] : viewerPicks ?? pickedShots
         let asc = sortAscending
         let order = sortOrder
         let dates = order == .date ? shotDates : [:]
         if let sortedShotsCache { return sortedShotsCache }
 
-        let filtered = shots.filter(filter.includes)
+        let filtered = shots.filter { filter.includes($0) && keepFilter.includes($0, picks: picks) }
         let sorted: [Shot]
         switch order {
         case .name:
@@ -318,6 +354,12 @@ final class GalleryModel {
         showingSelectedPhotos ? pickedShotList : sortedShots
     }
 
+    /// The list on screen before picks or files change, for
+    /// `pruneGallerySelection`. Empty where keeping never removes a shot.
+    private var orderBeforeChange: [Shot] {
+        showingSelectedPhotos || keepFilter != .all ? visibleShots : []
+    }
+
     // MARK: Folder sources
 
     private func addFolderSource(_ url: URL) {
@@ -346,7 +388,7 @@ final class GalleryModel {
     /// ones. Undo puts it back.
     func removeFolderSource(_ url: URL) {
         let index = folderSources.firstIndex(of: url)
-        let previousOrder = showingSelectedPhotos ? visibleShots : []
+        let previousOrder = orderBeforeChange
         let savedPicks = pickedShots.filter { $0.source == url }
         let savedOverrides = modeOverrides.filter { $0.key.source == url }
         let key = sourceKey(for: url)
@@ -391,7 +433,9 @@ final class GalleryModel {
         guard !folderSources.contains(url) else { return }
         folderSources.insert(url, at: min(index, folderSources.count))
         savedKeeps[sourceKey(for: url)] = savedEntry
+        let previousOrder = orderBeforeChange
         pickedShots.formUnion(picks)
+        pruneGallerySelection(previousOrder: previousOrder)
         modeOverrides.merge(overrides) { _, saved in saved }
         // A folder that was never restored has no picks to put back yet.
         restoreKeeps()
@@ -462,8 +506,10 @@ final class GalleryModel {
             }
         }
         loadedSources.insert(source)
+        let previousOrder = orderBeforeChange
         // Also saves, which refreshes `lastSeen` and drops shots that no longer match.
         pickedShots.formUnion(restored.map(\.shot.id))
+        pruneGallerySelection(previousOrder: previousOrder)
         loadRestoredDates(for: restored.map(\.shot))
     }
 
@@ -590,7 +636,7 @@ final class GalleryModel {
 
         // Picks from an ejected card can't be imported. They stay saved.
         if !ejectedVolumes.isEmpty {
-            let previousOrder = showingSelectedPhotos ? visibleShots : []
+            let previousOrder = orderBeforeChange
             removePicks(from: ejectedVolumes)
             // A later card at the same path must not inherit any of this.
             knownShots = knownShots.filter { !ejectedVolumes.contains($0.key.source) }
@@ -711,7 +757,7 @@ final class GalleryModel {
             }
         }
         guard !Task.isCancelled, selectedVolume == volume else { return }
-        let previousOrder = showingSelectedPhotos ? visibleShots : []
+        let previousOrder = orderBeforeChange
 
         isScanning = false
         isRefreshing = false
@@ -865,7 +911,7 @@ final class GalleryModel {
         let added = adding.subtracting(pickedShots)
         let removed = removing.intersection(pickedShots)
         guard !added.isEmpty || !removed.isEmpty else { return }
-        let previousOrder = showingSelectedPhotos ? visibleShots : []
+        let previousOrder = orderBeforeChange
 
         pickedShots.formUnion(added)
         pickedShots.subtract(removed)
@@ -1027,19 +1073,19 @@ final class GalleryModel {
         gallerySelectionAnchorID = nil
     }
 
-    /// Drops selected shots that left the visible list. On the Selected Photos
-    /// screen, when the current shot left, the shot now at its old position
-    /// is selected instead, so repeated keyboard removal keeps working.
+    /// Drops selected shots that left the visible list. When the current shot
+    /// was in `previousOrder`, the shot that takes its place is selected
+    /// instead, so repeated keyboard keeping and removing keeps working.
     private func pruneGallerySelection(previousOrder: [Shot] = []) {
         let list = visibleShots
         let valid = Set(list.map(\.id))
-        if showingSelectedPhotos, let current = galleryCurrentShotID, !valid.contains(current) {
-            guard !list.isEmpty else {
+        if let current = galleryCurrentShotID, !valid.contains(current),
+           previousOrder.contains(where: { $0.id == current }) {
+            if let next = shot(replacing: current, in: previousOrder, among: valid) {
+                selectGalleryShot(next)
+            } else {
                 clearGallerySelection()
-                return
             }
-            let position = previousOrder.firstIndex { $0.id == current } ?? 0
-            selectGalleryShot(list[min(position, list.count - 1)])
             return
         }
         gallerySelectedShotIDs.formIntersection(valid)
@@ -1054,6 +1100,14 @@ final class GalleryModel {
         if gallerySelectedShotIDs.isEmpty {
             clearGallerySelection()
         }
+    }
+
+    /// The shot to go on with in place of `id`: the first one from its position
+    /// in `order` on that is in `visibleIDs`, else the last one before it.
+    private func shot(replacing id: Shot.ID, in order: [Shot], among visibleIDs: Set<Shot.ID>) -> Shot? {
+        guard let index = order.firstIndex(where: { $0.id == id }) else { return nil }
+        let candidates = Array(order[index...]) + order[..<index].reversed()
+        return candidates.first { visibleIDs.contains($0.id) }
     }
 
     // MARK: Viewer commands
@@ -1078,15 +1132,13 @@ final class GalleryModel {
 
     /// Closes the viewer and selects the shot it showed last in the grid.
     /// `browsedShots` are the shots the viewer moved through. If the last one
-    /// is no longer in the grid, because it was removed from the picks in the
-    /// viewer, the next remaining one is selected, else the previous one.
+    /// is no longer in the grid, because it was kept or removed from the picks
+    /// in the viewer, the next remaining one is selected, else the previous one.
     func closeViewer(browsedShots: [Shot]) {
         guard let id = openShotID else { return }
         openShotID = nil
-        guard let index = browsedShots.firstIndex(where: { $0.id == id }) else { return }
         let visibleIDs = Set(visibleShots.map(\.id))
-        let candidates = Array(browsedShots[index...]) + browsedShots[..<index].reversed()
-        guard let shot = candidates.first(where: { visibleIDs.contains($0.id) }) else { return }
+        guard let shot = shot(replacing: id, in: browsedShots, among: visibleIDs) else { return }
         // Closing without moving on keeps a selection of several shots.
         if galleryCurrentShotID == shot.id, gallerySelectedShotIDs.contains(shot.id) { return }
         selectGalleryShot(shot)
@@ -1234,7 +1286,7 @@ final class GalleryModel {
         requested: [Shot.ID: [PhotoFile]],
         references: [Shot.ID: SavedReference] = [:]
     ) {
-        let previousOrder = showingSelectedPhotos ? visibleShots : []
+        let previousOrder = orderBeforeChange
         var removedAny = false
         for (id, files) in requested where !files.isEmpty {
             guard files.allSatisfy({ importedURLs.contains($0.url) }) else { continue }

@@ -475,17 +475,17 @@ struct ContentView: View {
     /// an active filter.
     private var filterMenu: some View {
         Menu {
-            MediaFilterPicker(model: model)
+            GalleryFilterPickers(model: model)
                 .pickerStyle(.inline)
         } label: {
             Label(
                 "Filter",
-                systemImage: model.mediaFilter == .all
-                    ? "line.3.horizontal.decrease.circle"
-                    : "line.3.horizontal.decrease.circle.fill"
+                systemImage: model.isFiltering
+                    ? "line.3.horizontal.decrease.circle.fill"
+                    : "line.3.horizontal.decrease.circle"
             )
         }
-        .help("Show photos, videos, or both")
+        .help("Filter by photos or videos, and by Keeps")
     }
 
     // MARK: Clear Keeps

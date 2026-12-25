@@ -290,14 +290,221 @@ struct GalleryModelTests {
         #expect(model.sortedShots.map(\.baseName) == ["B", "C", "A"])
     }
 
-    @Test func mediaFilterDefaultsToAllAndIsNotPersisted() {
+    @Test func filtersDefaultToAllAndAreNotPersisted() {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = GalleryModel(defaults: defaults)
         #expect(model.mediaFilter == .all)
+        #expect(model.keepFilter == .all)
+        #expect(!model.isFiltering)
 
         model.mediaFilter = .videos
-        #expect(GalleryModel(defaults: defaults).mediaFilter == .all)
+        model.keepFilter = .kept
+        #expect(model.isFiltering)
+        let reloaded = GalleryModel(defaults: defaults)
+        #expect(reloaded.mediaFilter == .all)
+        #expect(reloaded.keepFilter == .all)
+    }
+
+    @Test func keepFilterCombinesWithTheMediaFilterAndFollowsThePicks() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let shots = [
+            TestSupport.makeShot(baseName: "A"),
+            TestSupport.makeVideoShot(baseName: "B"),
+            TestSupport.makeShot(baseName: "C"),
+            TestSupport.makeVideoShot(baseName: "D"),
+        ]
+        model.shots = shots
+        model.togglePick(shots[0])
+        model.togglePick(shots[1])
+        var names: [String] { model.sortedShots.map(\.baseName) }
+
+        model.keepFilter = .kept
+        #expect(model.isFiltering)
+        #expect(names == ["A", "B"])
+        model.togglePick(shots[2])
+        #expect(names == ["A", "B", "C"])
+        model.mediaFilter = .photos
+        #expect(names == ["A", "C"])
+
+        model.keepFilter = .notKept
+        #expect(names.isEmpty)
+        model.togglePick(shots[2])
+        #expect(names == ["C"])
+        model.mediaFilter = .videos
+        #expect(names == ["D"])
+
+        model.keepFilter = .all
+        #expect(names == ["B", "D"])
+    }
+
+    @Test(arguments: KeepFilter.allCases)
+    func picksAreOnlyObservedWithAKeepFilter(filter: KeepFilter) {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults)
+        let shot = TestSupport.makeShot(baseName: "A")
+        model.shots = [shot]
+        model.keepFilter = filter
+        _ = model.sortedShots
+        var isChanged = false
+        // A cache hit must still be observed.
+        withObservationTracking {
+            _ = model.sortedShots
+        } onChange: {
+            MainActor.assumeIsolated { isChanged = true }
+        }
+
+        model.togglePick(shot)
+        #expect(isChanged == (filter != .all))
+    }
+
+    @Test func keepingMovesOnThroughTheNotKeptShots() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await TestSupport.makeModel(
+            showing: ["A.JPG", "B.JPG", "C.JPG"], in: folder, defaults: defaults, photoLibrary: FakeLibrary()
+        )
+        let undo = TestSupport.makeUndoManager()
+        model.undoManager = undo
+        let shots = model.sortedShots
+        var current: Shot.ID? { model.galleryCurrentShotID }
+        model.keepFilter = .notKept
+        model.selectGalleryShot(shots[1])
+
+        TestSupport.undoStep(undo) { model.togglePickForGallerySelection() }
+        #expect(current == shots[2].id)
+        #expect(model.gallerySelectedShotIDs == [shots[2].id])
+        // The last one: the previous one is next.
+        TestSupport.undoStep(undo) { model.togglePickForGallerySelection() }
+        #expect(current == shots[0].id)
+        TestSupport.undoStep(undo) { model.togglePickForGallerySelection() }
+        #expect(model.sortedShots.isEmpty)
+        #expect(model.gallerySelectedShotIDs.isEmpty)
+        #expect(current == nil)
+        #expect(model.gallerySelectionAnchorID == nil)
+
+        undo.undo()
+        #expect(model.sortedShots.map(\.id) == [shots[0].id])
+
+        // Undo and Clear Keeps move on too, and so do finished imports.
+        model.keepFilter = .kept
+        model.selectGalleryShot(shots[1])
+        undo.undo()
+        #expect(model.sortedShots.map(\.id) == [shots[1].id])
+        #expect(current == shots[1].id)
+        // Outside an undo step, the undo manager would raise an exception.
+        model.undoManager = nil
+        model.togglePick(shots[2])
+        model.removeImportedPicks(
+            Set(shots[1].files.map(\.url)), requested: [shots[1].id: shots[1].files]
+        )
+        #expect(current == shots[2].id)
+        model.clearPicks()
+        #expect(current == nil)
+        model.selectVolume(nil)
+    }
+
+    @Test(arguments: [false, true])
+    func keepingSeveralShotsMovesOnToTheFirstOneAfterThem(onKeepsScreen: Bool) async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await TestSupport.makeModel(
+            showing: ["A.JPG", "B.JPG", "C.JPG", "D.JPG", "E.JPG", "F.JPG", "G.JPG"],
+            in: folder, defaults: defaults, photoLibrary: FakeLibrary()
+        )
+        if onKeepsScreen {
+            for shot in model.sortedShots {
+                model.togglePick(shot)
+            }
+            model.showingSelectedPhotos = true
+        } else {
+            model.keepFilter = .notKept
+        }
+        var current: String? { model.visibleShots.first { $0.id == model.galleryCurrentShotID }?.baseName }
+        func toggle(_ first: Int, to last: Int) {
+            let shots = model.visibleShots
+            model.selectGalleryShot(shots[first])
+            model.extendGallerySelection(to: shots[last])
+            model.togglePickForGallerySelection()
+        }
+
+        // A to C: D is next.
+        toggle(0, to: 2)
+        #expect(current == "D")
+        // E and F, with the current shot at the start of the range: G is next.
+        toggle(2, to: 1)
+        #expect(current == "G")
+        // F is gone, so from the last shot the one before the range is next.
+        toggle(model.visibleShots.count - 1, to: 1)
+        #expect(current == "D")
+        #expect(model.gallerySelectedShotIDs.count == 1)
+        model.selectVolume(nil)
+    }
+
+    @Test func aScanMovesOnFromARemovedShotWithAKeepFilter() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await TestSupport.makeModel(
+            showing: ["A.JPG", "B.JPG", "C.JPG"], in: folder, defaults: defaults, photoLibrary: FakeLibrary()
+        )
+        model.keepFilter = .notKept
+        model.selectGalleryShot(model.sortedShots[1])
+
+        TestSupport.remove(folder.appendingPathComponent("B.JPG"))
+        model.refreshSelectedSource()
+        #expect(await TestSupport.waitUntil { !model.isRefreshing })
+        #expect(model.sortedShots.map(\.baseName) == ["A", "C"])
+        #expect(model.galleryCurrentShotID == model.sortedShots.last?.id)
+        model.selectVolume(nil)
+    }
+
+    @Test func theKeepFilterWaitsForTheViewerToClose() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await TestSupport.makeModel(
+            showing: ["A.JPG", "B.JPG", "D.JPG"], in: folder, defaults: defaults, photoLibrary: FakeLibrary()
+        )
+        var names: [String] { model.sortedShots.map(\.baseName) }
+        model.keepFilter = .notKept
+        let shots = model.sortedShots
+        model.selectGalleryShot(shots[0])
+        model.openViewer(for: shots[0].id)
+
+        model.togglePick(shots[0])
+        #expect(names == ["A", "B", "D"])
+        // Files added or removed meanwhile still show up.
+        try TestSupport.writeFile(at: folder.appendingPathComponent("C.JPG"))
+        TestSupport.remove(folder.appendingPathComponent("D.JPG"))
+        model.refreshSelectedSource()
+        #expect(await TestSupport.waitUntil { !model.isRefreshing })
+        #expect(names == ["A", "B", "C"])
+
+        // Kept the second one too, then closed on it.
+        model.openShotID = shots[1].id
+        model.togglePick(shots[1])
+        model.closeViewer(browsedShots: model.sortedShots)
+        #expect(names == ["C"])
+        #expect(model.gallerySelectedShotIDs == Set(model.sortedShots.map(\.id)))
+
+        // Closed without a list to select from: nothing hidden stays selected.
+        model.openViewer(for: model.sortedShots[0].id)
+        model.togglePickForCommandShots()
+        model.openShotID = nil
+        #expect(names.isEmpty)
+        #expect(model.gallerySelectedShotIDs.isEmpty)
+        #expect(model.galleryCurrentShotID == nil)
+        model.selectVolume(nil)
     }
 
     @Test func mediaFilterLimitsTheSortedShots() {

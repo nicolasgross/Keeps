@@ -7,7 +7,7 @@ struct GalleryView: View {
     let model: GalleryModel
     @State private var gridWidth: CGFloat = 0
     @FocusState private var isGalleryFocused: Bool
-    /// Gives the grid the keyboard once it is back after an empty filter.
+    /// Gives the grid the keyboard once it is back after being empty.
     @State private var focusesGridOnAppear = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -37,6 +37,13 @@ struct GalleryView: View {
                 gallery(shots)
             }
         }
+        .onChange(of: shots.isEmpty) { _, isEmpty in
+            // Undo or another filter brings the grid back; keys go to it again,
+            // unless they were elsewhere, such as in the sidebar.
+            if isEmpty, isGalleryFocused {
+                focusesGridOnAppear = true
+            }
+        }
         .onChange(of: model.openShotID != nil && !shots.contains { $0.id == model.openShotID }) { _, isGone in
             // The open photo disappeared from the source: close the viewer.
             if isGone {
@@ -45,16 +52,23 @@ struct GalleryView: View {
         }
     }
 
-    /// Shown when the source has shots but the media filter hides all of them.
+    /// Shown when the source has shots but the filters hide all of them.
     private var filteredOutView: some View {
         let kind = model.mediaFilter == .videos ? "Videos" : "Photos"
+        let isMediaOnly = model.keepFilter == .all
         return ContentUnavailableView {
-            Label("No \(kind)", systemImage: "line.3.horizontal.decrease.circle")
+            Label(
+                isMediaOnly ? "No \(kind)" : "No Matching Photos or Videos",
+                systemImage: "line.3.horizontal.decrease.circle"
+            )
         } description: {
-            Text("There are no \(kind.lowercased()) in “\(locationName)”.")
+            Text(isMediaOnly
+                ? "There are no \(kind.lowercased()) in “\(locationName)”."
+                : "No photos or videos in “\(locationName)” match the filter.")
         } actions: {
             Button("Show \(MediaFilter.all.displayName)") {
                 model.mediaFilter = .all
+                model.keepFilter = .all
                 focusesGridOnAppear = true
             }
         }
@@ -215,6 +229,10 @@ struct GalleryView: View {
     private func closeViewer() {
         model.closeViewer(browsedShots: model.sortedShots)
         isGalleryFocused = true
+        // Nothing to focus now: the grid gets the keyboard once it is back.
+        if model.sortedShots.isEmpty {
+            focusesGridOnAppear = true
+        }
     }
 
     private func accessibilityLabel(for shot: Shot) -> String {
@@ -233,12 +251,17 @@ struct GalleryView: View {
 }
 
 /// Choice of the shots the gallery shows, for the toolbar and the View menu.
-struct MediaFilterPicker: View {
+struct GalleryFilterPickers: View {
     let model: GalleryModel
 
     var body: some View {
         Picker("Show", selection: Bindable(model).mediaFilter) {
             ForEach(MediaFilter.allCases) { filter in
+                Text(filter.displayName).tag(filter)
+            }
+        }
+        Picker("Keeps", selection: Bindable(model).keepFilter) {
+            ForEach(KeepFilter.allCases) { filter in
                 Text(filter.displayName).tag(filter)
             }
         }

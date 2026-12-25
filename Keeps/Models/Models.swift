@@ -217,6 +217,31 @@ nonisolated enum MediaFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// Which shots the gallery shows by their pick state.
+nonisolated enum KeepFilter: String, CaseIterable, Identifiable {
+    case all
+    case kept
+    case notKept
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .all: "All"
+        case .kept: "Kept"
+        case .notKept: "Not Kept"
+        }
+    }
+
+    func includes(_ shot: Shot, picks: Set<Shot.ID>) -> Bool {
+        switch self {
+        case .all: true
+        case .kept: picks.contains(shot.id)
+        case .notKept: !picks.contains(shot.id)
+        }
+    }
+}
+
 /// Which file to use for thumbnails when a shot has both JPEG (or HEIF) and RAW.
 nonisolated enum ThumbnailFormat: String, CaseIterable, Identifiable {
     case jpeg
