@@ -7,7 +7,7 @@ cask "keeps" do
   desc "Pick the best photos from an SD card and import them into Apple Photos"
   homepage "https://github.com/nicolasgross/Keeps"
 
-  depends_on macos: :sequoia
+  depends_on macos: :tahoe
 
   app "Keeps.app"
 

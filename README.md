@@ -28,7 +28,7 @@ Keyboard shortcuts are listed under Help > Keeps Help.
 
 ## Install
 
-Requires macOS 15 or later.
+Requires macOS 26 or later.
 
 Install it with [Homebrew](https://brew.sh):
 
