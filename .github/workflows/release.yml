@@ -1,0 +1,78 @@
+name: Release
+
+# Releases a commit on main with the message "release <version>", such as
+# "release 1.0", once its tests have passed.
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+# One release at a time.
+concurrency:
+  group: release
+
+jobs:
+  release:
+    if: >
+      github.event.workflow_run.event == 'push'
+      && github.event.workflow_run.conclusion == 'success'
+      && startsWith(github.event.workflow_run.head_commit.message, 'release ')
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+      MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Check the version
+        run: |
+          version="${MESSAGE%%$'\n'*}"
+          version="${version#release }"
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+            echo "::error::Write the commit message as \"release 1.0\"."
+            exit 1
+          fi
+          if ! grep -qF "\"MARKETING_VERSION\": \"$version\"" Keeps.xcodeproj/project.xcproj; then
+            echo "::error::The version in the Xcode project is not $version."
+            exit 1
+          fi
+          if [[ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]]; then
+            echo "::error::v$version already exists."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build the DMG
+        run: scripts/make-dmg.sh
+
+      - name: Publish the release
+        run: >
+          gh release create "v$VERSION" "build/Keeps-$VERSION.dmg"
+          --target "$COMMIT" --title "Keeps $VERSION" --generate-notes --latest
+
+      # Homebrew needs the checksum of the DMG that was just built.
+      - name: Update the Homebrew cask
+        run: |
+          git fetch origin main
+          git switch -C main FETCH_HEAD
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "update the Homebrew cask to $VERSION" Casks/keeps.rb
+          git push origin main
+
+      # Keeps the three newest. The tags of the others stay.
+      - name: Delete older releases
+        run: |
+          gh release list --limit 100 --exclude-drafts --json tagName,publishedAt \
+            --jq 'sort_by(.publishedAt) | reverse | .[3:][].tagName' |
+            while read -r tag; do
+              gh release delete "$tag" --yes
+            done

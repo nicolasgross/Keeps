@@ -2,6 +2,10 @@
   <img src="Keeps/Assets.xcassets/AppIcon.appiconset/icon_128x128@2x.png" width="128" alt="Keeps app icon">
   <h1>Keeps</h1>
   <p>Pick the best photos and videos from an SD card or folder and import only those into Apple Photos or copy them to another folder.</p>
+  <p>
+    <a href="https://github.com/nicolasgross/Keeps/actions/workflows/tests.yml"><img src="https://github.com/nicolasgross/Keeps/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+    <a href="https://github.com/nicolasgross/Keeps/releases/latest"><img src="https://img.shields.io/github/v/release/nicolasgross/Keeps?label=version" alt="Latest version"></a>
+  </p>
 </div>
 
 ## How it works
@@ -50,7 +54,9 @@ macOS blocks Keeps the first time, because the app is not notarized by Apple:
 
 Open `Keeps.xcodeproj` in Xcode 27 or later, choose your team under Signing & Capabilities, and run.
 
-To create a DMG, run `scripts/make-dmg.sh`. It also updates the Homebrew cask, so commit `Casks/keeps.rb` and attach that same DMG to the GitHub release, tagged `v<version>`.
+To create a DMG, run `scripts/make-dmg.sh`.
+
+To release a version, set it in Xcode and push that change to `main` with the commit message `release <version>`, such as `release 1.1`. Once the tests pass, GitHub builds the DMG, publishes it as the latest release and updates the Homebrew cask.
 
 ## License
 
