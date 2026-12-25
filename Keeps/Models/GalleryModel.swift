@@ -228,9 +228,17 @@ final class GalleryModel {
     /// True while an import or export is running.
     var isTransferring: Bool { isImporting || isExporting }
 
-    init(defaults: UserDefaults = .standard, keepsStore: KeepsStore? = nil) {
+    /// Where imports go; tests pass a stand-in for Photos.
+    private let photoLibrary: any PhotoImportLibrary
+
+    init(
+        defaults: UserDefaults = .standard,
+        keepsStore: KeepsStore? = nil,
+        photoLibrary: any PhotoImportLibrary = SystemPhotoLibrary()
+    ) {
         self.defaults = defaults
         self.keepsStore = keepsStore
+        self.photoLibrary = photoLibrary
         if let stored = defaults.string(forKey: DefaultsKey.defaultImportMode),
            let mode = ImportMode(rawValue: stored) {
             defaultImportMode = mode
@@ -1190,11 +1198,12 @@ final class GalleryModel {
         importTotal = toImport.count
         importPhase = .addingFiles
 
-        importTask = Task { [weak self] in
+        importTask = Task { [weak self, photoLibrary] in
             do {
                 let result = try await PhotoImporter.importFiles(
                     items,
-                    albumTitle: album
+                    albumTitle: album,
+                    into: photoLibrary
                 ) { completed, total, phase in
                     Task { @MainActor in
                         self?.importCompleted = completed

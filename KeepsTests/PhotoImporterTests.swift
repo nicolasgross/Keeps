@@ -55,42 +55,6 @@ struct PhotoImporterTests {
     }
 }
 
-/// In-memory stand-in for Photos. Transactions containing a "bad" file fail
-/// as a whole, like the real library. An item with an "unsupported" file, or a
-/// pair with a "refused" one, gets no identifier.
-nonisolated private final class FakeLibrary: PhotoImportLibrary, @unchecked Sendable {
-    var transactions: [[String]] = []
-    var library: [String] = []
-    var album: [String] = []
-    var albumCheckError: Error?
-    var albumAddError: Error?
-    var onTransaction: (() -> Void)?
-
-    func checkAlbum(titled title: String) throws {
-        if let albumCheckError { throw albumCheckError }
-    }
-
-    func addAssets(at items: [PhotoImportItem]) async throws -> [String?] {
-        let photos = items.map { $0.files.map(\.url.lastPathComponent) }
-        // One entry per photo; a pair reads "a.jpg+a.cr3".
-        transactions.append(photos.map { $0.joined(separator: "+") })
-        onTransaction?()
-        if photos.joined().contains(where: { $0.hasPrefix("bad") }) { throw CocoaError(.fileReadCorruptFile) }
-        let ids: [String?] = photos.map { names in
-            let isRefused = names.contains { $0.hasPrefix("unsupported") }
-                || names.count > 1 && names.contains { $0.hasPrefix("refused") }
-            return isRefused ? nil : names.joined(separator: "+")
-        }
-        library += ids.compactMap { $0 }
-        return ids
-    }
-
-    func addAssets(_ identifiers: [String], toAlbumTitled title: String) async throws {
-        if let albumAddError { throw albumAddError }
-        album += identifiers
-    }
-}
-
 @Suite("Photo import workflow")
 struct PhotoImportWorkflowTests {
     private func url(_ name: String) -> URL {
@@ -133,6 +97,20 @@ struct PhotoImportWorkflowTests {
             _ = try await PhotoImporter.importFiles(files(["a.jpg"]), albumTitle: "Trip", into: fake)
         }
         #expect(fake.transactions.isEmpty)
+    }
+
+    @Test func deniedAccessStopsBeforeTheAlbumIsChecked() async {
+        let fake = FakeLibrary()
+        fake.accessError = PhotoImporterError.libraryNotAvailable
+        // Would be thrown instead if the album were checked first.
+        fake.albumCheckError = PhotoImporterError.albumNotWritable("Trip")
+        await #expect {
+            _ = try await PhotoImporter.importFiles(files(["a.jpg"]), albumTitle: "Trip", into: fake)
+        } throws: { error in
+            if case PhotoImporterError.libraryNotAvailable = error { true } else { false }
+        }
+        #expect(fake.transactions.isEmpty)
+        #expect(fake.album.isEmpty)
     }
 
     @Test func albumFailureIsReportedWithImportedFiles() async throws {

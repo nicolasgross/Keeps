@@ -55,6 +55,8 @@ nonisolated enum PhotoImporterError: LocalizedError {
 
 /// The Photos operations an import needs; replaceable in tests.
 nonisolated protocol PhotoImportLibrary: Sendable {
+    /// Asks for access to the library; throws when it is not granted.
+    func requestAccess() async throws
     /// Throws when an album with this title exists but cannot be added to.
     func checkAlbum(titled title: String) throws
     /// Adds the items in one all-or-nothing transaction. Returns one entry per
@@ -96,28 +98,8 @@ nonisolated enum PhotoImporter {
         return batches
     }
 
-    /// Asks for Photos access, then imports the items into `albumTitle`.
-    static func importFiles(
-        _ items: [PhotoImportItem],
-        albumTitle: String,
-        progress: (@Sendable (Int, Int, PhotoImportPhase) -> Void)? = nil
-    ) async throws -> PhotoImportResult {
-        try Task.checkCancellation()
-        // Album lookup/creation needs full Photos access. Asking for
-        // read-write once avoids a second prompt after add-only access.
-        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard status == .authorized || status == .limited else {
-            throw PhotoImporterError.libraryNotAvailable
-        }
-        return try await importFiles(
-            items,
-            albumTitle: albumTitle,
-            into: SystemPhotoLibrary(),
-            progress: progress
-        )
-    }
-
-    /// Imports the given items into `albumTitle`. Reports progress as
+    /// Asks for access to the library, then imports the given items into
+    /// `albumTitle`. Reports progress as
     /// (completed, total, phase), counting files, and returns which files
     /// succeeded or were rejected. A pair Photos refuses is retried file by
     /// file until one of them is added. Cancelling the calling task stops
@@ -128,6 +110,8 @@ nonisolated enum PhotoImporter {
         into library: some PhotoImportLibrary,
         progress: (@Sendable (Int, Int, PhotoImportPhase) -> Void)? = nil
     ) async throws -> PhotoImportResult {
+        try Task.checkCancellation()
+        try await library.requestAccess()
         try Task.checkCancellation()
         let trimmedTitle = albumTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = trimmedTitle.isEmpty ? defaultAlbumTitle : trimmedTitle
@@ -272,7 +256,16 @@ nonisolated enum PhotoImporter {
 }
 
 /// The user's real Photos library.
-nonisolated private struct SystemPhotoLibrary: PhotoImportLibrary {
+nonisolated struct SystemPhotoLibrary: PhotoImportLibrary {
+    func requestAccess() async throws {
+        // Album lookup/creation needs full Photos access. Asking for
+        // read-write once avoids a second prompt after add-only access.
+        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            throw PhotoImporterError.libraryNotAvailable
+        }
+    }
+
     func checkAlbum(titled title: String) throws {
         _ = try album(titled: title)
     }

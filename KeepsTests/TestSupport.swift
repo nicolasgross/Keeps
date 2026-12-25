@@ -160,6 +160,39 @@ enum TestSupport {
         )
     }
 
+    /// An undo manager that makes each action its own step, as the window does.
+    static func makeUndoManager() -> UndoManager {
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        return manager
+    }
+
+    /// Runs `action` as one undo step.
+    static func undoStep(_ manager: UndoManager, _ action: () -> Void) {
+        manager.beginUndoGrouping()
+        action()
+        manager.endUndoGrouping()
+    }
+
+    /// A model showing `folder` with a stand-in file for each name, once it
+    /// is scanned.
+    static func makeModel(
+        showing fileNames: [String],
+        in folder: URL,
+        defaults: UserDefaults,
+        photoLibrary: any PhotoImportLibrary
+    ) async throws -> GalleryModel {
+        for name in fileNames {
+            try writeFile(at: folder.appendingPathComponent(name))
+        }
+        // Files that differ only in their extension are one shot.
+        let shotCount = Set(fileNames.map { ($0 as NSString).deletingPathExtension }).count
+        let model = GalleryModel(defaults: defaults, photoLibrary: photoLibrary)
+        model.addFolderSources([folder])
+        try #require(await waitUntil { !model.isScanning && model.shots.count == shotCount })
+        return model
+    }
+
     /// Polls until `condition` is true or the timeout elapses.
     static func waitUntil(
         timeout: Duration = .seconds(5),
@@ -171,5 +204,48 @@ enum TestSupport {
             try? await Task.sleep(for: .milliseconds(10))
         }
         return condition()
+    }
+}
+
+/// In-memory stand-in for Photos. Transactions containing a "bad" file fail
+/// as a whole, like the real library. An item with an "unsupported" file, or a
+/// pair with a "refused" one, gets no identifier.
+nonisolated final class FakeLibrary: PhotoImportLibrary, @unchecked Sendable {
+    var transactions: [[String]] = []
+    var library: [String] = []
+    var album: [String] = []
+    var accessError: Error?
+    var albumCheckError: Error?
+    var albumAddError: Error?
+    var onAccessRequest: (() -> Void)?
+    var onTransaction: (() -> Void)?
+
+    func requestAccess() async throws {
+        onAccessRequest?()
+        if let accessError { throw accessError }
+    }
+
+    func checkAlbum(titled title: String) throws {
+        if let albumCheckError { throw albumCheckError }
+    }
+
+    func addAssets(at items: [PhotoImportItem]) async throws -> [String?] {
+        let photos = items.map { $0.files.map(\.url.lastPathComponent) }
+        // One entry per photo; a pair reads "a.jpg+a.cr3".
+        transactions.append(photos.map { $0.joined(separator: "+") })
+        onTransaction?()
+        if photos.joined().contains(where: { $0.hasPrefix("bad") }) { throw CocoaError(.fileReadCorruptFile) }
+        let ids: [String?] = photos.map { names in
+            let isRefused = names.contains { $0.hasPrefix("unsupported") }
+                || names.count > 1 && names.contains { $0.hasPrefix("refused") }
+            return isRefused ? nil : names.joined(separator: "+")
+        }
+        library += ids.compactMap { $0 }
+        return ids
+    }
+
+    func addAssets(_ identifiers: [String], toAlbumTitled title: String) async throws {
+        if let albumAddError { throw albumAddError }
+        album += identifiers
     }
 }

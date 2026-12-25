@@ -956,29 +956,15 @@ struct GalleryModelTests {
 
     // MARK: Undo
 
-    /// An undo manager that makes each action its own step, as the window does.
-    private func makeUndoManager() -> UndoManager {
-        let manager = UndoManager()
-        manager.groupsByEvent = false
-        return manager
-    }
-
-    /// Runs `action` as one undo step.
-    private func undoStep(_ manager: UndoManager, _ action: () -> Void) {
-        manager.beginUndoGrouping()
-        action()
-        manager.endUndoGrouping()
-    }
-
     @Test func undoAndRedoOfPickToggle() {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = GalleryModel(defaults: defaults)
-        let undo = makeUndoManager()
+        let undo = TestSupport.makeUndoManager()
         model.undoManager = undo
         let shot = TestSupport.makeShot(baseName: "A")
 
-        undoStep(undo) { model.togglePick(shot) }
+        TestSupport.undoStep(undo) { model.togglePick(shot) }
         #expect(model.isPicked(shot))
         #expect(undo.undoActionName == "Keep")
         undo.undo()
@@ -996,10 +982,10 @@ struct GalleryModelTests {
         for shot in shots {
             model.togglePick(shot)
         }
-        let undo = makeUndoManager()
+        let undo = TestSupport.makeUndoManager()
         model.undoManager = undo
 
-        undoStep(undo) { model.clearPicks() }
+        TestSupport.undoStep(undo) { model.clearPicks() }
         #expect(model.pickedCount == 0)
         #expect(undo.undoActionName == "Clear Keeps")
         undo.undo()
@@ -1017,10 +1003,10 @@ struct GalleryModelTests {
         let shot = TestSupport.makeShot(baseName: "A", source: middle)
         model.togglePick(shot)
         model.setModeOverride(.jpegOnly, for: shot)
-        let undo = makeUndoManager()
+        let undo = TestSupport.makeUndoManager()
         model.undoManager = undo
 
-        undoStep(undo) { model.removeFolderSource(middle) }
+        TestSupport.undoStep(undo) { model.removeFolderSource(middle) }
         #expect(model.folderSources == [first, last])
         #expect(!model.isPicked(shot))
         #expect(model.modeOverrides.isEmpty)
@@ -1041,11 +1027,11 @@ struct GalleryModelTests {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = GalleryModel(defaults: defaults)
-        let undo = makeUndoManager()
+        let undo = TestSupport.makeUndoManager()
         model.undoManager = undo
         let shot = TestSupport.makeShot(baseName: "A")
 
-        undoStep(undo) { model.togglePick(shot) }
+        TestSupport.undoStep(undo) { model.togglePick(shot) }
         #expect(undo.canUndo)
         model.removeImportedPicks(Set(shot.files.map(\.url)), requested: [shot.id: shot.files])
         #expect(!model.isPicked(shot))
