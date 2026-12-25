@@ -128,7 +128,8 @@ struct FullScreenViewer: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(.black.opacity(0.6), in: Capsule())
+                            // Gray, so it also stands out from the black beside the photo.
+                            .background(Color(white: 0.2, opacity: 0.8), in: Capsule())
                             .padding(12)
                             // Above the player's controls while the info sidebar
                             // leaves no room beside them.
