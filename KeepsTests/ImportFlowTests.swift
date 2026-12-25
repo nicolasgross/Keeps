@@ -88,12 +88,22 @@ struct ImportFlowTests {
             // One photo per pair. Photos refuses the "refused" one, and takes
             // only the first of its files on their own.
             model.importsPairsSeparately = false
+            #expect(model.hasPairsToImport)
 
             try await runImport(of: model)
 
             #expect(Set(fake.album) == ["refused.JPG", "Whole.JPG+Whole.CR3"])
             #expect(keeps(model) == ["refused"])
             #expect(model.importResult?.rejectedCount == 1)
+        }
+    }
+
+    /// The import sheet asks about separate photos only when it matters.
+    @Test func onlyKeepsImportedWithBothFilesArePairs() async throws {
+        try await withModel(keeping: ["A.JPG", "B.CR3", "C.JPG", "C.CR3"], fake: FakeLibrary()) { model in
+            #expect(model.hasPairsToImport)
+            model.defaultImportMode = .jpegOnly
+            #expect(!model.hasPairsToImport)
         }
     }
 

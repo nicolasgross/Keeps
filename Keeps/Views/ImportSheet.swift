@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// First step of the transfer sheet for an import: asks for the album in Photos.
+/// First step of the transfer sheet for an import: asks for the album in Photos,
+/// and whether RAW and JPEG/HEIF become separate photos.
 struct ImportSheet: View {
     /// An existing album, or one to be created.
     enum AlbumSelection: Hashable {
@@ -13,6 +14,8 @@ struct ImportSheet: View {
 
     @State private var selection: AlbumSelection
     @State private var newName: String
+    /// Only kept in the model once the import starts, like the album.
+    @State private var importsPairsSeparately: Bool
     @FocusState private var isNameFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -22,6 +25,7 @@ struct ImportSheet: View {
         let selection = Self.preselection(among: albums, suggested: model.albumTitle)
         _selection = State(initialValue: selection)
         _newName = State(initialValue: selection == .new ? model.albumTitle : "")
+        _importsPairsSeparately = State(initialValue: model.importsPairsSeparately)
     }
 
     /// The suggested album if Photos has it, else a new one with that name,
@@ -71,6 +75,17 @@ struct ImportSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if model.hasPairsToImport {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Import RAW and JPEG/HEIF as separate photos", isOn: $importsPairsSeparately)
+                    Text("Otherwise they become one photo, with the JPEG/HEIF shown first. Photos can’t delete just one of its two files later.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.top, 4)
+            }
+
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) {
@@ -78,6 +93,7 @@ struct ImportSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
                 Button("Import") {
+                    model.importsPairsSeparately = importsPairsSeparately
                     model.confirmImport(toAlbum: albumTitle)
                 }
                 .keyboardShortcut(.defaultAction)

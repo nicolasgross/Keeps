@@ -1216,6 +1216,12 @@ final class GalleryModel {
         filesToImport(from: pickedShotList)
     }
 
+    /// Whether any Keep is imported as RAW and JPEG (or HEIF), so that it
+    /// matters if they become separate photos.
+    var hasPairsToImport: Bool {
+        pickedShotList.contains { filesToImport(from: [$0]).count > 1 }
+    }
+
     /// Photos to create for the given shots: one per file to import, except
     /// that a shot's RAW and JPEG (or HEIF) form one unless they are imported
     /// separately.

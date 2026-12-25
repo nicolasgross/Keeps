@@ -17,11 +17,10 @@ struct SettingsView: View {
                         Text(mode.displayName).tag(mode)
                     }
                 }
-                Toggle("Import RAW and JPEG/HEIF as separate photos", isOn: $model.importsPairsSeparately)
             } header: {
                 Text("Import")
             } footer: {
-                Text("The import mode is used for every Keep unless you change it per photo in the viewer. Without separate import, RAW and JPEG/HEIF become one photo, with the JPEG/HEIF shown first. Photos can’t delete just one of its two files later.")
+                Text("The import mode is used for every Keep unless you change it per photo in the viewer.")
             }
 
             Section {
