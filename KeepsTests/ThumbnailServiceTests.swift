@@ -61,6 +61,41 @@ struct EmbeddedPreviewTests {
         #expect(try preview(storing: small) == nil)
     }
 
+    @Test func decodesTheLargestEmbeddedPictureOfAnUnreadableRAW() async throws {
+        let folder = try TestSupport.makeTemporaryDirectory("RAWFallback")
+        defer { TestSupport.remove(folder) }
+        let filler = Data(repeating: 0x11, count: 500)
+        // Recognizable by their shapes.
+        let small = try makeJPEG(width: 160, height: 160, embedThumbnail: false)
+        let large = try makeJPEG(width: 1200, height: 800, embedThumbnail: false)
+        let url = folder.appendingPathComponent("A.CR3")
+        try (filler + small + filler + large + filler).write(to: url)
+        let raw = PhotoFile(url: url, kind: .raw, fileSize: nil)
+        func temporaryPreviews() throws -> Set<String> {
+            let names = try FileManager.default.contentsOfDirectory(
+                atPath: FileManager.default.temporaryDirectory.path
+            )
+            return Set(names.filter { $0.hasPrefix("raw-preview-") })
+        }
+
+        let before = try temporaryPreviews()
+        let decoded = try #require(ThumbnailService.decode(file: raw, maxPixelSize: 600))
+        #expect(decoded.width == 600 && decoded.height == 400)
+        #expect(try temporaryPreviews().subtracting(before).isEmpty)
+
+        let asJPEG = PhotoFile(url: url, kind: .jpeg, fileSize: nil)
+        #expect(ThumbnailService.decode(file: asJPEG, maxPixelSize: 600) == nil)
+        let surface = try #require(await ThumbnailService.fullSizeSurface(for: raw))
+        #expect(surface.width == 1200 && surface.height == 800)
+    }
+
+    @Test func unreadableRAWWithoutAPictureHasNoPreview() throws {
+        let folder = try TestSupport.makeTemporaryDirectory("RAWWithoutPreview")
+        defer { TestSupport.remove(folder) }
+        let url = try TestSupport.writeFile(at: folder.appendingPathComponent("A.CR3"))
+        #expect(ThumbnailService.decode(file: PhotoFile(url: url, kind: .raw, fileSize: nil), maxPixelSize: 600) == nil)
+    }
+
     @Test func findsWholePreviewDespiteNestedThumbnail() throws {
         let small = try makeJPEG(width: 160, height: 120, embedThumbnail: false)
         let preview = try makeJPEG(width: 1200, height: 800, embedThumbnail: true)
