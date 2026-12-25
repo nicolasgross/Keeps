@@ -167,31 +167,68 @@ struct MediaDecodingTests {
     }
 }
 
-@Suite("Preview loader")
-struct PreviewLoaderTests {
-    /// Waits until cancelled, or gives up and returns an image.
-    private static let slowLoad: @Sendable () async -> NSImage? = {
-        try? await Task.sleep(for: .milliseconds(400))
-        return Task.isCancelled ? nil : NSImage(size: NSSize(width: 1, height: 1))
+/// A load that reports when it starts, and runs until the test opens it or it
+/// is cancelled.
+nonisolated private struct GatedLoad {
+    private let started = AsyncStream.makeStream(of: Void.self)
+    private let gate = AsyncStream.makeStream(of: Void.self)
+
+    var operation: @Sendable () async -> NSImage? {
+        { [started, gate] in
+            started.continuation.yield()
+            // Also ends when the task is cancelled.
+            for await _ in gate.stream {}
+            return Task.isCancelled ? nil : NSImage(size: NSSize(width: 1, height: 1))
+        }
     }
 
+    func waitUntilStarted() async {
+        for await _ in started.stream { return }
+    }
+
+    func open() {
+        gate.continuation.finish()
+    }
+}
+
+/// The time limit only turns a load that never ends into a failure.
+@Suite("Preview loader", .timeLimit(.minutes(1)))
+struct PreviewLoaderTests {
     @Test func loadStopsWhenItsOnlyCallerIsCancelled() async {
         let loader = PreviewLoader()
-        let caller = Task { await loader.load(key: "a", priority: .medium, operation: Self.slowLoad) }
-        try? await Task.sleep(for: .milliseconds(50))
+        let cancelled = GatedLoad()
+        let caller = Task { await loader.load(key: "a", priority: .medium, operation: cancelled.operation) }
+        await cancelled.waitUntilStarted()
         caller.cancel()
         #expect(await caller.value == nil)
         // A later request must not inherit the cancelled load.
-        #expect(await loader.load(key: "a", priority: .medium, operation: Self.slowLoad) != nil)
+        let later = GatedLoad()
+        later.open()
+        #expect(await loader.load(key: "a", priority: .medium, operation: later.operation) != nil)
     }
 
     @Test func loadContinuesWhileAnotherCallerWaits() async {
         let loader = PreviewLoader()
-        let first = Task { await loader.load(key: "a", priority: .medium, operation: Self.slowLoad) }
-        let second = Task { await loader.load(key: "a", priority: .medium, operation: Self.slowLoad) }
-        try? await Task.sleep(for: .milliseconds(50))
+        let shared = GatedLoad()
+        let first = Task { await loader.load(key: "a", priority: .medium, operation: shared.operation) }
+        let second = Task { await loader.load(key: "a", priority: .medium, operation: shared.operation) }
+        #expect(await TestSupport.waitUntil { await waiterCount(of: "a", in: loader) == 2 })
         first.cancel()
+        // The loader learns of it in a task of its own.
+        #expect(await TestSupport.waitUntil { await waiterCount(of: "a", in: loader) == 1 })
+        shared.open()
         #expect(await second.value != nil)
+    }
+
+    /// How many callers wait for the load of `key`. Read by reflection, as
+    /// the loader doesn't publish it and nothing else shows it.
+    private func waiterCount(of key: String, in loader: isolated PreviewLoader) -> Int? {
+        func value(_ label: String, of subject: Any) -> Any? {
+            Mirror(reflecting: subject).children.first { $0.label == label }?.value
+        }
+        guard let loads = value("inFlight", of: loader) as? [String: AnyObject],
+              let load = loads[key] else { return nil }
+        return value("waiters", of: load) as? Int
     }
 
     @Test func backgroundWorkSeesCancellation() async {

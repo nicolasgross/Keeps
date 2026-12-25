@@ -196,14 +196,14 @@ enum TestSupport {
     /// Polls until `condition` is true or the timeout elapses.
     static func waitUntil(
         timeout: Duration = .seconds(5),
-        _ condition: () -> Bool
+        _ condition: () async -> Bool
     ) async -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
-            if condition() { return true }
+            if await condition() { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
-        return condition()
+        return await condition()
     }
 }
 
