@@ -67,10 +67,8 @@ struct SelectedPhotosView: View {
     }
 
     private func closeViewer() {
-        Task { @MainActor in
-            model.closeViewer(browsedShots: viewerShots)
-            isGridFocused = true
-        }
+        model.closeViewer(browsedShots: viewerShots)
+        isGridFocused = true
     }
 
     /// Removes the selected keeps, unless an import or export is running.
@@ -127,7 +125,7 @@ struct SelectedPhotosView: View {
                 } action: { newWidth in
                     gridWidth = newWidth
                 }
-                .focusable()
+                .focusable(model.openShotID == nil)
                 // Focus stays in the sidebar until a photo is clicked, so the
                 // grid must not take it when it appears.
                 .focused($isGridFocused)

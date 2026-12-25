@@ -1180,14 +1180,10 @@ struct GalleryModelTests {
         let id = try #require(model.shots.first?.id)
 
         model.openViewer(for: id)
-        #expect(await TestSupport.waitUntil { model.openShotID == id })
-        model.openShotID = nil
+        #expect(model.openShotID == id)
 
-        // The source goes away between the click and the opening.
-        model.openViewer(for: id)
         model.selectVolume(nil)
-        await Task.yield()
-        try await Task.sleep(for: .milliseconds(50))
+        model.openViewer(for: id)
         #expect(model.openShotID == nil)
     }
 

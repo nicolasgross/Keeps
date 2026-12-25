@@ -7,6 +7,8 @@ struct GalleryView: View {
     let model: GalleryModel
     @State private var gridWidth: CGFloat = 0
     @FocusState private var isGalleryFocused: Bool
+    /// Gives the grid the keyboard once it is back after an empty filter.
+    @State private var focusesGridOnAppear = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Space between grid cells, in points, both between rows and columns.
@@ -61,10 +63,7 @@ struct GalleryView: View {
         } actions: {
             Button("Show \(MediaFilter.all.displayName)") {
                 model.mediaFilter = .all
-                // Once the grid is back, so the keyboard works right away.
-                Task { @MainActor in
-                    isGalleryFocused = true
-                }
+                focusesGridOnAppear = true
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -164,10 +163,15 @@ struct GalleryView: View {
             } action: { newWidth in
                 gridWidth = newWidth
             }
-            .focusable()
+            .focusable(model.openShotID == nil)
             // Focus stays in the sidebar until a photo is clicked, so the
             // grid must not take it when it appears.
             .focused($isGalleryFocused)
+            .onAppear {
+                guard focusesGridOnAppear else { return }
+                focusesGridOnAppear = false
+                isGalleryFocused = true
+            }
             .focusEffectDisabled()
             .onKeyPress(phases: [.down, .repeat]) { press in
                 handleKeyPress(press, in: shots)
@@ -216,10 +220,8 @@ struct GalleryView: View {
     }
 
     private func closeViewer() {
-        Task { @MainActor in
-            model.closeViewer(browsedShots: model.sortedShots)
-            isGalleryFocused = true
-        }
+        model.closeViewer(browsedShots: model.sortedShots)
+        isGalleryFocused = true
     }
 
     private func accessibilityLabel(for shot: Shot) -> String {

@@ -177,13 +177,8 @@ struct FullScreenViewer: View {
         .focused($isViewerFocused)
         .focusEffectDisabled()
         .onAppear {
-            // Take keyboard focus away from the gallery behind us,
-            // otherwise arrow keys are swallowed by the scroll view.
+            // The viewer needs the focus to receive its keys.
             isViewerFocused = true
-            // Showing the viewer can move the focus again, so take it once more.
-            Task { @MainActor in
-                isViewerFocused = true
-            }
         }
         .onChange(of: currentShot.id) {
             fullSizeSurfaces = [:]
