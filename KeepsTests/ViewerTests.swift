@@ -273,6 +273,135 @@ struct ViewerTests {
         #expect(playerView.isReadyForDisplay)
     }
 
+    @Test func keepsScreenWorksByKeyboard() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await makeModel(showing: ["A", "B", "C"], in: folder, defaults: defaults)
+        for shot in model.sortedShots {
+            model.togglePick(shot)
+        }
+        model.showingSelectedPhotos = true
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+        var shown: String? { model.sortedShots.first { $0.id == model.openShotID }?.baseName }
+        var current: String? { model.sortedShots.first { $0.id == model.galleryCurrentShotID }?.baseName }
+        var picked: [String] { model.pickedShotList.map(\.baseName) }
+
+        model.openViewer(for: model.sortedShots[0].id)
+        // The viewer takes the keyboard shortly after it appears.
+        try #require(await TestSupport.waitUntil {
+            press("l", in: window)
+            return shown == "B"
+        })
+        await settle()
+        press("p", in: window)
+        #expect(await TestSupport.waitUntil { picked == ["A", "C"] })
+        await settle()
+        // The removed Keep stays on screen while the viewer is open.
+        #expect(shown == "B")
+
+        press("\u{1b}", keyCode: 53, in: window)
+        #expect(await TestSupport.waitUntil { model.openShotID == nil })
+        await settle()
+        // The next remaining Keep is selected, and the grid has the keyboard.
+        #expect(current == "C")
+        #expect(await TestSupport.waitUntil {
+            press("h", in: window)
+            return current == "A"
+        })
+        await settle()
+        #expect(await TestSupport.waitUntil {
+            press("l", in: window)
+            return current == "C"
+        })
+        #expect(model.openShotID == nil)
+    }
+
+    @Test func keyboardMovesBetweenGalleryAndViewer() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await makeModel(showing: ["A", "B", "C"], in: folder, defaults: defaults)
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+        var shown: String? { model.sortedShots.first { $0.id == model.openShotID }?.baseName }
+        var current: String? { model.sortedShots.first { $0.id == model.galleryCurrentShotID }?.baseName }
+
+        // The grid only has the keyboard once a viewer was closed.
+        model.openViewer(for: model.sortedShots[0].id)
+        try #require(await TestSupport.waitUntil {
+            press("l", in: window)
+            return shown == "B"
+        })
+        await settle()
+        press("\u{1b}", keyCode: 53, in: window)
+        #expect(await TestSupport.waitUntil { model.openShotID == nil })
+        await settle()
+        #expect(current == "B")
+        #expect(await TestSupport.waitUntil {
+            press("l", in: window)
+            return current == "C"
+        })
+        #expect(model.openShotID == nil)
+        await settle()
+
+        press("\r", keyCode: 36, in: window)
+        #expect(await TestSupport.waitUntil { shown == "C" })
+        await settle()
+        #expect(await TestSupport.waitUntil {
+            press("h", in: window)
+            return shown == "B"
+        })
+        // The grid behind did not get the key.
+        #expect(current == "C")
+        model.openShotID = nil
+        await settle()
+    }
+
+    @Test func keepsScreenFitsTheSmallestWindow() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        // Long names must not push the footer apart.
+        let names = ["DSC04230", String(repeating: "Long name ", count: 12)]
+        let model = try await makeModel(showing: names, in: folder, defaults: defaults)
+        for shot in model.sortedShots {
+            model.togglePick(shot)
+        }
+        model.showingSelectedPhotos = true
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+
+        window.setContentSize(window.contentMinSize)
+        await settle()
+        #expect(window.frame.width == FullScreenViewer.minWidth)
+        let content = try #require(window.contentView)
+        // SwiftUI draws Export and Import itself, but gives each a small view
+        // of the button's size. Nothing else that small is along the bottom.
+        let buttons = content.subviews(of: NSView.self) { view in
+            view.frame.height < 40 && (0..<60).contains(view.convert(view.bounds, to: nil).minY)
+        }.map { $0.convert($0.bounds, to: content) }
+        try #require(buttons.count == 2)
+        for button in buttons {
+            #expect(content.bounds.contains(button))
+        }
+        #expect(!buttons[0].intersects(buttons[1]))
+    }
+
+    /// A model showing a folder with one stand-in JPEG per name. Its imports
+    /// never reach Photos.
+    private func makeModel(showing names: [String], in folder: URL, defaults: UserDefaults) async throws -> GalleryModel {
+        try await TestSupport.makeModel(
+            showing: names.map { "\($0).JPG" }, in: folder, defaults: defaults, photoLibrary: FakeLibrary()
+        )
+    }
+
     private func makeWindow(_ content: some View) -> NSWindow {
         let window = NSWindow(contentViewController: NSHostingController(rootView: content))
         window.isReleasedWhenClosed = false
@@ -315,7 +444,7 @@ struct ViewerTests {
     }
 
     /// Sends the key to the window itself, so it needn't be the active one.
-    private func press(_ key: String, in window: NSWindow) {
+    private func press(_ key: String, keyCode: UInt16 = 0, in window: NSWindow) {
         guard let event = NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -326,18 +455,21 @@ struct ViewerTests {
             characters: key,
             charactersIgnoringModifiers: key,
             isARepeat: false,
-            keyCode: 0
+            keyCode: keyCode
         ) else { return }
         window.sendEvent(event)
     }
 }
 
 private extension NSView {
-    func firstSubview<T: NSView>(of type: T.Type, where matches: (T) -> Bool = { _ in true }) -> T? {
-        for view in subviews {
-            if let view = view as? T, matches(view) { return view }
-            if let match = view.firstSubview(of: type, where: matches) { return match }
+    func subviews<T: NSView>(of type: T.Type, where matches: (T) -> Bool = { _ in true }) -> [T] {
+        subviews.flatMap { view in
+            let own = (view as? T).map { matches($0) ? [$0] : [] } ?? []
+            return own + view.subviews(of: type, where: matches)
         }
-        return nil
+    }
+
+    func firstSubview<T: NSView>(of type: T.Type, where matches: (T) -> Bool = { _ in true }) -> T? {
+        subviews(of: type, where: matches).first
     }
 }
