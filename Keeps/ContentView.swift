@@ -59,12 +59,12 @@ struct ContentView: View {
                 }
                 .navigationTitle(detailTitle)
                 .navigationSubtitle(detailSubtitle)
-                // Also needed here, not only on the split view: otherwise
-                // macOS runs out of space while the sidebar slides in and
-                // briefly moves its button into the toolbar's overflow menu.
+                // The minimum belongs to this column. On the whole split view,
+                // macOS would demand it in addition to the sidebar's width while
+                // the sidebar slides in, and push both out of a narrow window.
                 .frame(minWidth: FullScreenViewer.minWidth - sidebarWidth)
         }
-        .frame(minWidth: FullScreenViewer.minWidth, minHeight: 300)
+        .frame(minHeight: 300)
         .overlay(alignment: .top) {
             if let notice = model.statusNotice {
                 StatusToastView(notice: notice)

@@ -129,6 +129,38 @@ struct ViewerTests {
         #expect(FullScreenViewer.actualSizeZoom(of: small, in: window, displayScale: 1) < 1)
     }
 
+    /// Otherwise only half of the sidebar shows until the end of its slide,
+    /// when it jumps into place.
+    @Test func sidebarSlidesInWithinANarrowWindow() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        try writeStripe(.blue, at: folder.appendingPathComponent("A.JPG"), height: 800)
+        let model = GalleryModel(defaults: defaults)
+        model.addFolderSources([folder])
+        #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 1 })
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        window.setContentSize(window.contentMinSize)
+        let columns = try #require(window.contentView?.firstSubview(of: NSSplitView.self)?.arrangedSubviews)
+        let sidebar = try #require(columns.first)
+        let detail = try #require(columns.last)
+
+        model.openShotID = try #require(model.shots.first?.id)
+        #expect(await TestSupport.waitUntil { sidebar.isHidden })
+        await settle()
+        model.openShotID = nil
+        var overflow: CGFloat = 0
+        var slideWidths: Set<CGFloat> = []
+        #expect(await TestSupport.waitUntil {
+            overflow = max(overflow, detail.frame.maxX - window.frame.width)
+            slideWidths.insert(sidebar.frame.width)
+            return !sidebar.isHidden && sidebar.frame.width >= 180 && slideWidths.count > 2
+        })
+        #expect(overflow <= 1)
+    }
+
     @Test func zoomFactorOnlyDependsOnDifferentAspectRatios() {
         let raw = CGSize(width: 2560, height: 1707)
         let tall = CGSize(width: 1000, height: 2000)
@@ -197,7 +229,6 @@ struct ViewerTests {
         #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 2 })
         let window = makeWindow(ContentView(model: model))
         defer { window.close() }
-        window.setContentSize(NSSize(width: FullScreenViewer.minWidth, height: 600))
 
         var heights: Set<CGFloat> = []
         for shot in model.sortedShots {
@@ -205,9 +236,20 @@ struct ViewerTests {
             for showsInfo in [false, true] {
                 model.showsPhotoInfo = showsInfo
                 try? await Task.sleep(for: .milliseconds(600))
-                // The format picker is centered in the bar, above the path.
-                let picker = try #require(window.contentView?.firstSubview(of: NSSegmentedControl.self))
-                heights.insert(picker.convert(picker.bounds, to: nil).midY.rounded())
+                // The smallest window with the sidebar, and without it.
+                for width in [FullScreenViewer.minWidth, 100] {
+                    window.setContentSize(NSSize(width: width, height: 600))
+                    await settle()
+                    let content = try #require(window.contentView)
+                    #expect(content.firstSubview(of: NSSegmentedControl.self) != nil || width == 100)
+                    // The Keep button is centered in the bar, above the path. It
+                    // is cut off when the bar doesn't fit.
+                    let keepButton = try #require(content.firstSubview(of: NSButton.self, where: { button in
+                        let frame = button.convert(button.bounds, to: nil)
+                        return frame.minX == 16 && frame.maxY < 120
+                    }))
+                    heights.insert(keepButton.convert(keepButton.bounds, to: nil).midY.rounded())
+                }
             }
         }
         #expect(heights.count == 1)
@@ -291,9 +333,10 @@ struct ViewerTests {
 }
 
 private extension NSView {
-    func firstSubview<T: NSView>(of type: T.Type) -> T? {
+    func firstSubview<T: NSView>(of type: T.Type, where matches: (T) -> Bool = { _ in true }) -> T? {
         for view in subviews {
-            if let match = view as? T ?? view.firstSubview(of: type) { return match }
+            if let view = view as? T, matches(view) { return view }
+            if let match = view.firstSubview(of: type, where: matches) { return match }
         }
         return nil
     }

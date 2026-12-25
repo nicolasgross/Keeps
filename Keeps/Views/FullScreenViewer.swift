@@ -429,10 +429,11 @@ struct FullScreenViewer: View {
     /// file path as a selectable status line beneath them.
     private var bottomBar: some View {
         VStack(spacing: 0) {
-            // Beside the info sidebar, a small window has no room for labels.
+            // Beside the info sidebar, a small window has little room.
             ViewThatFits(in: .horizontal) {
-                bottomBarContent(showsLabels: true)
-                bottomBarContent(showsLabels: false)
+                bottomBarContent(.labeled)
+                bottomBarContent(.unlabeled)
+                bottomBarContent(.compact)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -448,14 +449,24 @@ struct FullScreenViewer: View {
         }
     }
 
-    private func bottomBarContent(showsLabels: Bool) -> some View {
+    /// Ways to lay out the bottom bar, from wide to narrow.
+    private enum BottomBarStyle {
+        case labeled
+        case unlabeled
+        /// Also chooses the import format from a menu instead of segments.
+        case compact
+    }
+
+    private func bottomBarContent(_ style: BottomBarStyle) -> some View {
         HStack(alignment: .center, spacing: 12) {
             pickButton
             infoBlock
+                // A long name is shortened instead of asking for a narrower bar.
+                .frame(minWidth: 0, idealWidth: 170, maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 12)
-
-            controls(showsLabels: showsLabels)
+            controls(style)
+                // Labels would wrap instead of leaving the bar to a narrower style.
+                .fixedSize()
         }
     }
 
@@ -526,23 +537,23 @@ struct FullScreenViewer: View {
     /// Preview variant and import format are separate choices, so they get
     /// distinct controls and are only shown when the shot has both formats.
     @ViewBuilder
-    private func controls(showsLabels: Bool) -> some View {
+    private func controls(_ style: BottomBarStyle) -> some View {
         if currentShot.hasBoth {
             HStack(spacing: 12) {
-                viewControl(showsLabel: showsLabels)
+                viewControl(style)
 
                 Divider()
                     .frame(height: 20)
 
-                importControl(showsLabel: showsLabels)
+                importControl(style)
             }
         }
     }
 
     /// Lightweight toggle showing which file is currently previewed.
-    private func viewControl(showsLabel: Bool) -> some View {
+    private func viewControl(_ style: BottomBarStyle) -> some View {
         HStack(spacing: 8) {
-            if showsLabel {
+            if style == .labeled {
                 Text("View")
                     .font(.body)
                     .foregroundStyle(.secondary)
@@ -568,27 +579,36 @@ struct FullScreenViewer: View {
     }
 
     /// Segmented import format picker, replacing the old text menu.
-    private func importControl(showsLabel: Bool) -> some View {
+    private func importControl(_ style: BottomBarStyle) -> some View {
         HStack(spacing: 8) {
-            if showsLabel {
+            if style == .labeled {
                 Text("Import format")
                     .font(.body)
                     .foregroundStyle(.secondary)
             }
 
-            Picker("Import format", selection: importModeSelection) {
-                ForEach(currentShot.availableModes) { mode in
-                    Text(mode.displayName(for: [currentShot]))
-                        .font(.body)
-                        .frame(minWidth: 74)
-                        .tag(mode)
+            Group {
+                if style == .compact {
+                    importPicker.pickerStyle(.menu)
+                } else {
+                    importPicker.pickerStyle(.segmented)
                 }
             }
-            .pickerStyle(.segmented)
             .labelsHidden()
             .font(.body)
             .fixedSize()
             .help("Choose the import format for \(currentShot.baseName) (I)")
+        }
+    }
+
+    private var importPicker: some View {
+        Picker("Import format", selection: importModeSelection) {
+            ForEach(currentShot.availableModes) { mode in
+                Text(mode.displayName(for: [currentShot]))
+                    .font(.body)
+                    .frame(minWidth: 74)
+                    .tag(mode)
+            }
         }
     }
 
@@ -634,6 +654,7 @@ struct FullScreenViewer: View {
                 Text(date.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
     }
