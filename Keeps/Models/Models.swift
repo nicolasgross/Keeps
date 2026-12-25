@@ -370,6 +370,12 @@ nonisolated struct Shot: Identifiable, Hashable {
 }
 
 extension Collection where Element == PhotoFile {
+    /// Number of files and their total size, e.g. “3 files · 48 MB”.
+    nonisolated var totalSummary: String {
+        let size = compactMap(\.fileSize).reduce(Int64(0), +)
+        return "\(count.counted("file")) · \(size.formattedFileSize)"
+    }
+
     /// Number and total size per format, e.g. “2 RAWs (48 MB) · 1 video (1 GB)”.
     /// Formats without files are left out; nil when there are no files.
     nonisolated var formatSummary: String? {

@@ -152,14 +152,13 @@ struct SelectedPhotosView: View {
     // MARK: Footer
 
     private func footer(shots: [Shot], filesToImport: [PhotoFile]) -> some View {
-        let totalSize = filesToImport.compactMap(\.fileSize).reduce(Int64(0), +)
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 if shots.isEmpty {
                     Text("No Keeps yet")
                         .font(.callout.weight(.medium))
                 } else {
-                    Text("\(filesToImport.count.counted("file")) · \(totalSize.formattedFileSize)")
+                    Text(filesToImport.totalSummary)
                         .font(.callout.weight(.medium))
                         .monospacedDigit()
                 }
@@ -178,13 +177,13 @@ struct SelectedPhotosView: View {
                     chooseExportFolder(fileCount: filesToImport.count)
                 }
                 .help("Copy the files to a folder you choose (⇧⌘E)")
-                Button("Import into Photos", systemImage: "photo") {
-                    model.importSelected()
+                Button("Import into Photos…", systemImage: "photo") {
+                    model.chooseImportAlbum()
                 }
-                .help("Add the files to the album “\(model.effectiveAlbumTitle)” in Photos (⇧⌘I)")
+                .help("Choose an album in Photos and add the files to it (⇧⌘I)")
             }
             .fixedSize()
-            .disabled(filesToImport.isEmpty || model.isTransferring)
+            .disabled(filesToImport.isEmpty || model.isTransferring || model.isChoosingImportAlbum)
         }
         .padding(16)
     }

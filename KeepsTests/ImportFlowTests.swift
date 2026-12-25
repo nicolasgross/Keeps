@@ -23,6 +23,8 @@ struct ImportFlowTests {
         for shot in model.sortedShots {
             model.togglePick(shot)
         }
+        // As the window does, without which no import sheet opens.
+        model.isWindowOpen = true
         try await body(model)
         model.selectVolume(nil)
     }
@@ -191,6 +193,121 @@ struct ImportFlowTests {
             #expect(fake.transactions.isEmpty)
             #expect(fake.album.isEmpty)
         }
+    }
+
+    @Test func theChosenAlbumIsImportedInto() async throws {
+        let fake = FakeLibrary()
+        fake.albums = ["Family", "Trip"]
+        try await withModel(keeping: ["A.JPG"], fake: fake) { model in
+            model.chooseImportAlbum()
+            // Asking twice opens one sheet.
+            model.chooseImportAlbum()
+            try #require(await TestSupport.waitUntil { model.importChoice != nil })
+            model.chooseImportAlbum()
+            #expect(model.importChoice?.albums == ["Family", "Trip"])
+            #expect(fake.requests == ["access", "albums"])
+            #expect(!model.isImporting)
+
+            model.confirmImport(toAlbum: "Trip")
+            #expect(model.importChoice == nil)
+            #expect(model.isImporting)
+            try await finishImport(of: model)
+
+            #expect(fake.albumTitle == "Trip")
+            #expect(model.albumTitle == "Trip")
+            #expect(keeps(model).isEmpty)
+        }
+    }
+
+    @Test func refusedAccessShowsTheErrorInsteadOfTheSheet() async throws {
+        let fake = FakeLibrary()
+        fake.accessError = PhotoImporterError.libraryNotAvailable
+        try await withModel(keeping: ["A.JPG"], fake: fake) { model in
+            model.chooseImportAlbum()
+            try #require(await TestSupport.waitUntil { model.importError != nil })
+
+            #expect(model.importError == PhotoImporterError.libraryNotAvailable.errorDescription)
+            #expect(model.importChoice == nil)
+            #expect(fake.requests == ["access"])
+        }
+    }
+
+    @Test func noSheetOpensWithoutKeepsOrDuringATransfer() async throws {
+        let fake = FakeLibrary()
+        try await withModel(keeping: ["A.JPG"], fake: fake) { model in
+            model.isExporting = true
+            model.chooseImportAlbum()
+            model.isExporting = false
+            model.clearPicks()
+            model.chooseImportAlbum()
+            // Time for a request that should not have been started.
+            try await Task.sleep(for: .milliseconds(50))
+
+            #expect(model.importChoice == nil)
+            #expect(fake.requests.isEmpty)
+        }
+    }
+
+    @Test func noSheetOpensWithoutAWindow() async throws {
+        let fake = FakeLibrary()
+        try await withModel(keeping: ["A.JPG"], fake: fake) { model in
+            model.isWindowOpen = false
+            model.chooseImportAlbum()
+            #expect(!model.isChoosingImportAlbum)
+
+            // The window closes while Photos is asked.
+            model.isWindowOpen = true
+            fake.onAccessRequest = { MainActor.assumeIsolated { model.isWindowOpen = false } }
+            model.chooseImportAlbum()
+            try #require(await TestSupport.waitUntil { !model.isChoosingImportAlbum })
+
+            #expect(model.importChoice == nil)
+            #expect(fake.requests == ["access", "albums"])
+        }
+    }
+
+    @Test func noSheetOpensOverAReportThatCameUpMeanwhile() async throws {
+        let fake = FakeLibrary()
+        try await withModel(keeping: ["A.JPG"], fake: fake) { model in
+            fake.onAccessRequest = {
+                MainActor.assumeIsolated {
+                    model.exportResult = PhotoExportResult(
+                        destination: URL(fileURLWithPath: "/tmp"),
+                        exportedFiles: [], failedFiles: [PhotoExportFailure(fileName: "A.JPG", reason: "Full")]
+                    )
+                }
+            }
+            model.chooseImportAlbum()
+            try #require(await TestSupport.waitUntil { !model.isChoosingImportAlbum })
+
+            #expect(model.importChoice == nil)
+        }
+    }
+
+    @Test func nothingIsExportedWhileTheAlbumIsChosen() async throws {
+        let fake = FakeLibrary()
+        let destination = try TestSupport.makeTemporaryDirectory("ExportWhileChoosing")
+        defer { TestSupport.remove(destination) }
+        try await withModel(keeping: ["A.JPG"], fake: fake) { model in
+            model.chooseImportAlbum()
+            // While Photos is asked, and then while the sheet is up.
+            model.exportSelected(to: destination)
+            #expect(!model.isExporting)
+            try #require(await TestSupport.waitUntil { model.importChoice != nil })
+            model.exportSelected(to: destination)
+            #expect(!model.isExporting)
+
+            model.importChoice = nil
+            model.exportSelected(to: destination)
+            #expect(model.isExporting)
+            try #require(await TestSupport.waitUntil { !model.isExporting })
+        }
+    }
+
+    @Test func theSheetPreselectsTheSuggestedAlbumOrANewOne() {
+        #expect(ImportSheet.preselection(among: ["Keeps", "Trip"], suggested: "Trip") == .existing("Trip"))
+        #expect(ImportSheet.preselection(among: ["Trip"], suggested: "Keeps") == .new)
+        #expect(ImportSheet.preselection(among: [], suggested: "Keeps") == .new)
     }
 
     @Test func aKeepAddedDuringTheImportStays() async throws {

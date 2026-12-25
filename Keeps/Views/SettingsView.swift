@@ -25,19 +25,6 @@ struct SettingsView: View {
             }
 
             Section {
-                LabeledContent("Destination album") {
-                    TextField(PhotoImporter.defaultAlbumTitle, text: $model.albumTitle)
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 200)
-                }
-            } header: {
-                Text("Photos")
-            } footer: {
-                Text("Imported photos are added to this album. Leave empty to use “\(PhotoImporter.defaultAlbumTitle)”. iCloud Photos uploads them from there.")
-            }
-
-            Section {
                 Picker("Thumbnail source", selection: $model.thumbnailFormat) {
                     ForEach(ThumbnailFormat.allCases) { format in
                         Text(format.displayName).tag(format)

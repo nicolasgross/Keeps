@@ -128,7 +128,11 @@ struct ContentView: View {
                 problemsTitle: model.importResult != nil ? "Not Imported" : "Not Exported"
             )
         }
+        .sheet(item: $model.importChoice) { choice in
+            ImportSheet(model: model, albums: choice.albums)
+        }
         .onAppear {
+            model.isWindowOpen = true
             model.startMonitoring()
             model.undoManager = undoManager
         }
@@ -144,6 +148,8 @@ struct ContentView: View {
         .onDisappear {
             // The model outlives the window, which reopens with the gallery.
             model.openShotID = nil
+            model.isWindowOpen = false
+            model.importChoice = nil
             model.stopMonitoring()
         }
         .onChange(of: model.statusNotice) { _, notice in

@@ -190,17 +190,17 @@ struct KeepsFileCommands: Commands {
         }
 
         CommandGroup(after: .importExport) {
-            Button("Import Keeps into Photos") {
-                model.importSelected()
+            Button("Import Keeps into Photos…") {
+                model.chooseImportAlbum()
             }
             .keyboardShortcut("i", modifiers: [.command, .shift])
-            .disabled(!canTransferKeeps)
+            .disabled(!canTransferKeeps || !model.isWindowOpen)
 
             Button("Export Keeps to Folder…") {
                 exportKeeps()
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
-            .disabled(!canTransferKeeps)
+            .disabled(!canTransferKeeps || model.isChoosingImportAlbum)
 
             Divider()
 

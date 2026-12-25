@@ -25,7 +25,7 @@ struct GalleryModelTests {
         let folder = URL(fileURLWithPath: "/tmp/Some Folder", isDirectory: true)
         model.defaultImportMode = .rawOnly
         model.importsPairsSeparately = false
-        model.albumTitle = "Trips"
+        model.confirmImport(toAlbum: "Trips")
         model.sortOrder = .date
         model.sortAscending = false
         model.thumbnailSize = 300
@@ -71,16 +71,24 @@ struct GalleryModelTests {
         #expect(high.sortAscending)
     }
 
-    @Test func effectiveAlbumTitleTrimsAndFallsBack() {
+    @Test(arguments: [("", "Keeps"), ("   \n\t ", "Keeps"), ("  Summer Trip  ", "Summer Trip")])
+    func storedAlbumTitleIsTrimmedAndFallsBack(stored: String, expected: String) {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        let model = GalleryModel(defaults: defaults)
+        defaults.set(stored, forKey: "albumTitle")
+        #expect(GalleryModel(defaults: defaults).albumTitle == expected)
+    }
 
-        #expect(model.effectiveAlbumTitle == "Keeps")
-        model.albumTitle = "   \n\t "
-        #expect(model.effectiveAlbumTitle == "Keeps")
-        model.albumTitle = "  Summer Trip  "
-        #expect(model.effectiveAlbumTitle == "Summer Trip")
+    @Test func confirmingAnImportRemembersTheTrimmedAlbum() {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let model = GalleryModel(defaults: defaults, photoLibrary: FakeLibrary())
+
+        model.confirmImport(toAlbum: "  Summer Trip  ")
+        #expect(model.albumTitle == "Summer Trip")
+        #expect(GalleryModel(defaults: defaults).albumTitle == "Summer Trip")
+        model.confirmImport(toAlbum: " ")
+        #expect(model.albumTitle == "Keeps")
     }
 
     // MARK: Grouping & sorting

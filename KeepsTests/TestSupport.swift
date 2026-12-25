@@ -214,6 +214,12 @@ nonisolated final class FakeLibrary: PhotoImportLibrary, @unchecked Sendable {
     var transactions: [[String]] = []
     var library: [String] = []
     var album: [String] = []
+    /// Title of the album that was last added to.
+    var albumTitle: String?
+    /// What `albumTitles()` returns.
+    var albums: [String] = []
+    /// Calls before an import, in order.
+    var requests: [String] = []
     var accessError: Error?
     var albumCheckError: Error?
     var albumAddError: Error?
@@ -221,8 +227,14 @@ nonisolated final class FakeLibrary: PhotoImportLibrary, @unchecked Sendable {
     var onTransaction: (() -> Void)?
 
     func requestAccess() async throws {
+        requests.append("access")
         onAccessRequest?()
         if let accessError { throw accessError }
+    }
+
+    func albumTitles() -> [String] {
+        requests.append("albums")
+        return albums
     }
 
     func checkAlbum(titled title: String) throws {
@@ -246,6 +258,7 @@ nonisolated final class FakeLibrary: PhotoImportLibrary, @unchecked Sendable {
 
     func addAssets(_ identifiers: [String], toAlbumTitled title: String) async throws {
         if let albumAddError { throw albumAddError }
+        albumTitle = title
         album += identifiers
     }
 }

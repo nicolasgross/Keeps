@@ -38,18 +38,12 @@ final class GalleryModel {
         }
     }
 
-    /// Destination album in Photos. Persisted across launches.
-    var albumTitle: String = PhotoImporter.defaultAlbumTitle {
+    /// Album in Photos chosen last: imports go there, and the import sheet
+    /// preselects it. Persisted across launches.
+    private(set) var albumTitle: String = PhotoImporter.defaultAlbumTitle {
         didSet {
             defaults.set(albumTitle, forKey: DefaultsKey.albumTitle)
         }
-    }
-
-    /// Album name actually used for imports, falling back to “Keeps” when
-    /// the field is empty or only whitespace.
-    var effectiveAlbumTitle: String {
-        let trimmed = albumTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? PhotoImporter.defaultAlbumTitle : trimmed
     }
 
     /// Gallery ordering, persisted across launches.
@@ -250,6 +244,13 @@ final class GalleryModel {
     var importError: String?
     var importResult: PhotoImportResult?
     var lastImportSummary: String?
+    /// Set while the import sheet asks for the album.
+    var importChoice: ImportChoice?
+    /// Whether the window that shows the import sheet is open. The app keeps
+    /// running without it.
+    var isWindowOpen = false
+    /// True while Photos is asked for access and albums, before the sheet.
+    private var isPreparingImportChoice = false
     private var importTask: Task<Void, Never>?
 
     var isExporting = false
@@ -260,6 +261,16 @@ final class GalleryModel {
 
     /// True while an import or export is running.
     var isTransferring: Bool { isImporting || isExporting }
+
+    /// True from asking for the import sheet until it is gone.
+    var isChoosingImportAlbum: Bool { isPreparingImportChoice || importChoice != nil }
+
+    /// Whether the import sheet can come up: there is a window with something
+    /// to import and no other sheet or alert in it.
+    private var canShowImportChoice: Bool {
+        isWindowOpen && !isTransferring && !filesToImport.isEmpty
+            && importError == nil && importResult == nil && exportResult == nil
+    }
 
     /// Where imports go; tests pass a stand-in for Photos.
     private let photoLibrary: any PhotoImportLibrary
@@ -279,7 +290,7 @@ final class GalleryModel {
         isSidebarHidden = defaults.bool(forKey: DefaultsKey.isSidebarHidden)
         importsPairsSeparately = defaults.object(forKey: DefaultsKey.importsPairsSeparately) as? Bool ?? true
         if let storedAlbum = defaults.string(forKey: DefaultsKey.albumTitle) {
-            albumTitle = storedAlbum
+            albumTitle = PhotoImporter.albumTitle(from: storedAlbum)
         }
         let paths = defaults.stringArray(forKey: DefaultsKey.folderSources) ?? []
         // Without `isDirectory`, the URL of a card that is not mounted now
@@ -1229,11 +1240,41 @@ final class GalleryModel {
 
     // MARK: Import
 
+    /// Opens the import sheet with the albums in Photos, if it can come up
+    /// (see `canShowImportChoice`).
+    func chooseImportAlbum() {
+        guard !isChoosingImportAlbum, canShowImportChoice else { return }
+        isPreparingImportChoice = true
+        Task { [weak self, photoLibrary] in
+            do {
+                try await photoLibrary.requestAccess()
+                // Off the main thread: a large library takes a moment.
+                let albums = await runInBackground(priority: .userInitiated) {
+                    photoLibrary.albumTitles()
+                }
+                // The window may have closed or shown something else meanwhile.
+                if self?.canShowImportChoice == true {
+                    self?.importChoice = ImportChoice(albums: albums)
+                }
+            } catch {
+                self?.importError = error.localizedDescription
+            }
+            self?.isPreparingImportChoice = false
+        }
+    }
+
+    /// Closes the import sheet and imports into the album chosen there.
+    func confirmImport(toAlbum title: String) {
+        importChoice = nil
+        albumTitle = PhotoImporter.albumTitle(from: title)
+        importSelected()
+    }
+
     func importSelected() {
         guard !isTransferring else { return }
         let toImport = filesToImport
         guard !toImport.isEmpty else { return }
-        let album = effectiveAlbumTitle
+        let album = albumTitle
         let items = importItems(from: pickedShotList)
         // What each picked shot asked for, so finished picks can be removed afterwards.
         let requested = Dictionary(uniqueKeysWithValues: pickedShotList.map {
@@ -1363,7 +1404,7 @@ final class GalleryModel {
 
     /// Copies the files of all picked shots into `directory`.
     func exportSelected(to directory: URL) {
-        guard !isTransferring else { return }
+        guard !isTransferring, !isChoosingImportAlbum else { return }
         let files = filesToImport
         guard !files.isEmpty else { return }
 
@@ -1413,6 +1454,13 @@ final class GalleryModel {
             )
         }
     }
+}
+
+/// What the import sheet offers.
+struct ImportChoice: Identifiable {
+    let id = UUID()
+    /// Titles of the albums that photos can be added to.
+    let albums: [String]
 }
 
 /// Actions that menu commands send to the open full-screen viewer.

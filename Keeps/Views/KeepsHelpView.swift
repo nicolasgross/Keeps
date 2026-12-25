@@ -31,7 +31,7 @@ struct KeepsHelpView: View {
 
     private let appShortcuts: [(String, String)] = [
         ("⌘O", "Add a folder of photos and videos"),
-        ("⇧⌘I", "Import Keeps into Photos"),
+        ("⇧⌘I", "Import Keeps into Photos…"),
         ("⇧⌘E", "Export Keeps to a folder"),
         ("⇧⌘R", "Show the current photos in Finder"),
         ("⌘L", "Keep or remove the current photos"),

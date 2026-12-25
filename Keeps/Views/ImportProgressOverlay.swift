@@ -9,7 +9,7 @@ struct ImportProgressOverlay: View {
     var body: some View {
         if model.importPhase == .savingToLibrary {
             TransferProgressOverlay(
-                title: "Adding photos to “\(model.effectiveAlbumTitle)”…",
+                title: "Adding photos to “\(model.albumTitle)”…",
                 detail: "Photos is finishing the import. This can take a moment."
             )
         } else {

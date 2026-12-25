@@ -465,6 +465,32 @@ struct ViewerTests {
         #expect(model.galleryCurrentShotID == nil)
     }
 
+    @Test func theImportSheetNeedsOnlyReturn() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let fake = FakeLibrary()
+        let model = try await TestSupport.makeModel(
+            showing: ["A.JPG"], in: folder, defaults: defaults, photoLibrary: fake
+        )
+        model.togglePick(try #require(model.shots.first))
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+
+        model.chooseImportAlbum()
+        try #require(await TestSupport.waitUntil { window.attachedSheet != nil })
+        await settle()
+        let sheet = try #require(window.attachedSheet)
+        // The default button gets Return as a key equivalent.
+        #expect(sheet.performKeyEquivalent(with: try #require(keyDown("\r", keyCode: 36, in: sheet))))
+
+        #expect(await TestSupport.waitUntil { fake.albumTitle == "Keeps" && !model.isImporting })
+        #expect(await TestSupport.waitUntil { window.attachedSheet == nil })
+        model.selectVolume(nil)
+    }
+
     @Test func bothGridsShowTheSameNumberOfPhotosPerRow() async throws {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -588,7 +614,12 @@ struct ViewerTests {
 
     /// Sends the key to the window itself, so it needn't be the active one.
     private func press(_ key: String, keyCode: UInt16 = 0, in window: NSWindow) {
-        guard let event = NSEvent.keyEvent(
+        guard let event = keyDown(key, keyCode: keyCode, in: window) else { return }
+        window.sendEvent(event)
+    }
+
+    private func keyDown(_ key: String, keyCode: UInt16, in window: NSWindow) -> NSEvent? {
+        NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
             modifierFlags: [],
@@ -599,8 +630,7 @@ struct ViewerTests {
             charactersIgnoringModifiers: key,
             isARepeat: false,
             keyCode: keyCode
-        ) else { return }
-        window.sendEvent(event)
+        )
     }
 }
 

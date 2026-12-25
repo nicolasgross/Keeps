@@ -46,7 +46,7 @@ nonisolated enum PhotoImporterError: LocalizedError {
         case .libraryNotAvailable:
             "Photos access was not granted. Enable Keeps in System Settings > Privacy & Security > Photos, then try importing again."
         case .albumNotWritable(let title):
-            "Photos does not allow adding to the album “\(title)”. Choose another destination album in Settings."
+            "Photos does not allow adding to the album “\(title)”. Choose another album."
         case .importedAssetsNotFound:
             "The imported photos could not be found in the library."
         }
@@ -57,6 +57,9 @@ nonisolated enum PhotoImporterError: LocalizedError {
 nonisolated protocol PhotoImportLibrary: Sendable {
     /// Asks for access to the library; throws when it is not granted.
     func requestAccess() async throws
+    /// Titles of the albums that photos can be added to, sorted as Finder
+    /// sorts names. Needs access.
+    func albumTitles() -> [String]
     /// Throws when an album with this title exists but cannot be added to.
     func checkAlbum(titled title: String) throws
     /// Adds the items in one all-or-nothing transaction. Returns one entry per
@@ -68,6 +71,18 @@ nonisolated protocol PhotoImportLibrary: Sendable {
 
 nonisolated enum PhotoImporter {
     static let defaultAlbumTitle = "Keeps"
+
+    /// An album title without surrounding whitespace, the form in which
+    /// titles are compared and created.
+    static func trimmed(_ title: String) -> String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The album an entered or stored title stands for: a blank one means “Keeps”.
+    static func albumTitle(from title: String) -> String {
+        let title = trimmed(title)
+        return title.isEmpty ? defaultAlbumTitle : title
+    }
 
     /// Items per Photos transaction. Small enough that cancelling is quick
     /// and that a rejected batch is cheap to retry file by file.
@@ -113,8 +128,7 @@ nonisolated enum PhotoImporter {
         try Task.checkCancellation()
         try await library.requestAccess()
         try Task.checkCancellation()
-        let trimmedTitle = albumTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = trimmedTitle.isEmpty ? defaultAlbumTitle : trimmedTitle
+        let title = self.albumTitle(from: albumTitle)
         // Check first, so an unusable album doesn't leave stray imports behind.
         try library.checkAlbum(titled: title)
 
@@ -266,6 +280,14 @@ nonisolated struct SystemPhotoLibrary: PhotoImportLibrary {
         }
     }
 
+    func albumTitles() -> [String] {
+        let titles = albums()
+            .filter { $0.canPerform(.addContent) }
+            .map { PhotoImporter.trimmed($0.localizedTitle ?? "") }
+            .filter { !$0.isEmpty }
+        return Set(titles).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
     func checkAlbum(titled title: String) throws {
         _ = try album(titled: title)
     }
@@ -325,17 +347,23 @@ nonisolated struct SystemPhotoLibrary: PhotoImportLibrary {
         }
     }
 
-    private func album(titled title: String) throws -> PHAssetCollection? {
-        var matches: [PHAssetCollection] = []
+    /// Every album of the user, including shared ones.
+    private func albums() -> [PHAssetCollection] {
+        var albums: [PHAssetCollection] = []
         // Ask for shared albums explicitly as well, so they are always found.
         for subtype in [PHAssetCollectionSubtype.any, .albumCloudShared] {
             PHAssetCollection.fetchAssetCollections(with: .album, subtype: subtype, options: nil)
                 .enumerateObjects { collection, _, _ in
-                    if collection.localizedTitle == title, !matches.contains(collection) {
-                        matches.append(collection)
+                    if !albums.contains(collection) {
+                        albums.append(collection)
                     }
                 }
         }
+        return albums
+    }
+
+    private func album(titled title: String) throws -> PHAssetCollection? {
+        let matches = albums().filter { PhotoImporter.trimmed($0.localizedTitle ?? "") == title }
         // Changing an album that doesn't permit it raises an exception, so
         // only albums that report support for adding are ever used.
         let candidates = matches.map {
