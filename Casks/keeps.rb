@@ -1,6 +1,6 @@
 cask "keeps" do
-  version "1.0.0"
-  sha256 "ddea4513b527861b5966f289fcfcf2594e79045b180b47adc77f4b7802dff418"
+  version "1.0.1"
+  sha256 "470053313e0d98ff7bb9522133ad16709bb8f5bce606dc77e6e7f646b867abac"
 
   url "https://github.com/nicolasgross/Keeps/releases/download/v#{version}/Keeps-#{version}.dmg"
   name "Keeps"
