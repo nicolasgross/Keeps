@@ -4,15 +4,19 @@ import UniformTypeIdentifiers
 
 /// Click, keyboard and layout rules shared by the gallery and the picks grid.
 enum GridInput {
-    /// Number of columns an adaptive grid fits, used for up and down moves.
-    /// `horizontalPadding` is the total padding left and right of the grid.
-    static func columnCount(
-        gridWidth: CGFloat,
-        thumbnailWidth: CGFloat,
-        spacing: CGFloat,
-        horizontalPadding: CGFloat
-    ) -> Int {
-        let available = max(gridWidth - horizontalPadding, thumbnailWidth)
+    /// Space between grid cells, in points, both between rows and columns.
+    static let spacing: CGFloat = 12
+    /// Space around the grid, in points.
+    static let padding: CGFloat = 8
+
+    /// As many columns as fit, the same in both grids.
+    static func columns(thumbnailWidth: CGFloat) -> [GridItem] {
+        [GridItem(.adaptive(minimum: thumbnailWidth), spacing: spacing)]
+    }
+
+    /// Number of columns that fit, used for up and down moves.
+    static func columnCount(gridWidth: CGFloat, thumbnailWidth: CGFloat) -> Int {
+        let available = max(gridWidth - 2 * padding, thumbnailWidth)
         return max(1, Int((available + spacing) / (thumbnailWidth + spacing)))
     }
 

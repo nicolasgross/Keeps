@@ -11,17 +11,9 @@ struct GalleryView: View {
     @State private var focusesGridOnAppear = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Space between grid cells, in points, both between rows and columns.
-    private let gridSpacing: CGFloat = 12
-
     /// Number of columns in the adaptive grid, used for up/down navigation.
     private var columnCount: Int {
-        GridInput.columnCount(
-            gridWidth: gridWidth,
-            thumbnailWidth: thumbnailWidth,
-            spacing: gridSpacing,
-            horizontalPadding: 16
-        )
+        GridInput.columnCount(gridWidth: gridWidth, thumbnailWidth: thumbnailWidth)
     }
 
     /// Thumbnail cell width in points, set by the thumbnail-size setting.
@@ -81,7 +73,7 @@ struct GalleryView: View {
     private func gallery(_ shots: [Shot]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailWidth), spacing: gridSpacing)], spacing: gridSpacing) {
+                LazyVGrid(columns: GridInput.columns(thumbnailWidth: thumbnailWidth), spacing: GridInput.spacing) {
                     ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
                         let isSelected = model.gallerySelectedShotIDs.contains(shot.id)
                         ZStack(alignment: .topTrailing) {
@@ -143,7 +135,7 @@ struct GalleryView: View {
                         .id(shot.id)
                     }
                 }
-                .padding(8)
+                .padding(GridInput.padding)
             }
             // Keep programmatic scroll-to-selection clear of the translucent
             // toolbar when navigating upward with the keyboard.

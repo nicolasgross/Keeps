@@ -6,54 +6,21 @@ import UniformTypeIdentifiers
 
 @Suite("Grid input")
 struct GridInputTests {
-    @Test func columnCountFitsGalleryGrid() {
-        // Gallery: 16 points of horizontal padding and 12 points of spacing.
-        let columns = GridInput.columnCount(
-            gridWidth: 1000,
-            thumbnailWidth: 225,
-            spacing: 12,
-            horizontalPadding: 16
-        )
-        #expect(columns == 4)
-    }
-
-    @Test func columnCountFitsPicksGrid() {
-        // Picks grid: 32 points of horizontal padding and 14 points of spacing.
-        let columns = GridInput.columnCount(
-            gridWidth: 700,
-            thumbnailWidth: 150,
-            spacing: 14,
-            horizontalPadding: 32
-        )
-        #expect(columns == 4)
+    @Test func columnCountFitsTheGrid() {
+        #expect(GridInput.columnCount(gridWidth: 1000, thumbnailWidth: 225) == 4)
     }
 
     @Test func columnCountCountsExactFit() {
         // Two cells plus one gap and the padding exactly fill the width.
-        let columns = GridInput.columnCount(
-            gridWidth: 2 * 225 + 12 + 16,
-            thumbnailWidth: 225,
-            spacing: 12,
-            horizontalPadding: 16
-        )
-        #expect(columns == 2)
+        let width = 2 * 225 + GridInput.spacing + 2 * GridInput.padding
+        #expect(GridInput.columnCount(gridWidth: width, thumbnailWidth: 225) == 2)
+        #expect(GridInput.columnCount(gridWidth: width - 1, thumbnailWidth: 225) == 1)
     }
 
     @Test func columnCountIsAtLeastOne() {
-        let narrow = GridInput.columnCount(
-            gridWidth: 100,
-            thumbnailWidth: 225,
-            spacing: 12,
-            horizontalPadding: 16
-        )
-        let unmeasured = GridInput.columnCount(
-            gridWidth: 0,
-            thumbnailWidth: 225,
-            spacing: 12,
-            horizontalPadding: 16
-        )
-        #expect(narrow == 1)
-        #expect(unmeasured == 1)
+        #expect(GridInput.columnCount(gridWidth: 100, thumbnailWidth: 225) == 1)
+        // Not measured yet.
+        #expect(GridInput.columnCount(gridWidth: 0, thumbnailWidth: 225) == 1)
     }
 
     @Test func dragProviderCarriesImageCopyNotFileURL() {

@@ -12,9 +12,6 @@ struct SelectedPhotosView: View {
     @FocusState private var isGridFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Space between cards, in points, both between rows and columns.
-    private let gridSpacing: CGFloat = 14
-
     /// Card width matches the gallery thumbnail width for the same slider
     /// setting, so thumbnails scale identically in both views.
     private var cardWidth: CGFloat {
@@ -23,12 +20,7 @@ struct SelectedPhotosView: View {
 
     /// Number of columns in the adaptive grid, used for up/down navigation.
     private var columnCount: Int {
-        GridInput.columnCount(
-            gridWidth: gridWidth,
-            thumbnailWidth: cardWidth,
-            spacing: gridSpacing,
-            horizontalPadding: 32
-        )
+        GridInput.columnCount(gridWidth: gridWidth, thumbnailWidth: cardWidth)
     }
 
     var body: some View {
@@ -91,7 +83,7 @@ struct SelectedPhotosView: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: gridSpacing)], spacing: gridSpacing) {
+                    LazyVGrid(columns: GridInput.columns(thumbnailWidth: cardWidth), spacing: GridInput.spacing) {
                         ForEach(Array(shots.enumerated()), id: \.element.id) { index, shot in
                             SelectedPhotoCell(
                                 model: model,
@@ -108,8 +100,10 @@ struct SelectedPhotosView: View {
                             .id(shot.id)
                         }
                     }
-                    .padding(16)
+                    .padding(GridInput.padding)
                 }
+                // As in the gallery, scrolling to a photo stays clear of the toolbar.
+                .contentMargins(.top, 8, for: .scrollContent)
                 .modifier(ThumbnailPinch(model: model))
                 .onChange(of: model.galleryCurrentShotID) { _, newID in
                     guard let newID else { return }

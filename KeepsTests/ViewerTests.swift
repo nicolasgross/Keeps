@@ -363,6 +363,32 @@ struct ViewerTests {
         await settle()
     }
 
+    @Test func bothGridsShowTheSameNumberOfPhotosPerRow() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        for name in ["A", "B", "C", "D", "E", "F"] {
+            try writeStripe(.green, at: folder.appendingPathComponent("\(name).JPG"), height: 800)
+        }
+        let model = GalleryModel(defaults: defaults, photoLibrary: FakeLibrary())
+        // Four of these just fit beside the sidebar.
+        model.thumbnailSize = 170
+        model.addFolderSources([folder])
+        #expect(await TestSupport.waitUntil { !model.isScanning && model.shots.count == 6 })
+        for shot in model.sortedShots {
+            model.togglePick(shot)
+        }
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        window.setContentSize(window.contentMinSize)
+
+        #expect(await TestSupport.waitUntil { thumbnailsPerRow(in: window) == 4 })
+        model.showingSelectedPhotos = true
+        await settle()
+        #expect(await TestSupport.waitUntil { thumbnailsPerRow(in: window) == 4 })
+    }
+
     @Test func keepsScreenFitsTheSmallestWindow() async throws {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -429,13 +455,28 @@ struct ViewerTests {
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return 0 }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         return (0..<bitmap.pixelsWide).count { x in
-            guard let pixel = bitmap.colorAt(x: x, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.deviceRGB) else {
-                return false
-            }
-            return color == .green
-                ? pixel.greenComponent > 0.6 && pixel.blueComponent < 0.5
-                : pixel.blueComponent > 0.6 && pixel.greenComponent < 0.5
+            isStripe(color, in: bitmap, x: x, y: bitmap.pixelsHigh / 2)
         }
+    }
+
+    private func isStripe(_ color: StripeColor, in bitmap: NSBitmapImageRep, x: Int, y: Int) -> Bool {
+        guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+        return color == .green
+            ? pixel.greenComponent > 0.6 && pixel.blueComponent < 0.5
+            : pixel.blueComponent > 0.6 && pixel.greenComponent < 0.5
+    }
+
+    /// Number of thumbnails with a green stripe that the window draws side by side.
+    private func thumbnailsPerRow(in window: NSWindow) -> Int {
+        guard let view = window.contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return 0 }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        // Close enough together to meet every row of thumbnails.
+        let counts = stride(from: 0, to: bitmap.pixelsHigh, by: 40).map { y in
+            let row = (0..<bitmap.pixelsWide).map { isStripe(.green, in: bitmap, x: $0, y: y) }
+            return zip(row, row.dropFirst()).count { !$0 && $1 }
+        }
+        return counts.max() ?? 0
     }
 
     /// Lets SwiftUI finish the update, so the next key press meets its result.
