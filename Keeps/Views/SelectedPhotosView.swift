@@ -110,6 +110,7 @@ struct SelectedPhotosView: View {
                     }
                     .padding(16)
                 }
+                .modifier(ThumbnailPinch(model: model))
                 .onChange(of: model.galleryCurrentShotID) { _, newID in
                     guard let newID else { return }
                     if reduceMotion {

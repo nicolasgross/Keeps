@@ -99,6 +99,29 @@ extension GridInput {
     }
 }
 
+/// Changes the thumbnail size with a pinch on the trackpad.
+struct ThumbnailPinch: ViewModifier {
+    let model: GalleryModel
+    @GestureState private var startSize: Double?
+
+    func body(content: Content) -> some View {
+        content.simultaneousGesture(
+            MagnifyGesture()
+                .updating($startSize) { _, startSize, _ in
+                    startSize = startSize ?? model.thumbnailSize
+                }
+                .onChanged { value in
+                    let startSize = startSize ?? model.thumbnailSize
+                    model.thumbnailSize = KeepsMenuRules.thumbnailSize(
+                        stepping: startSize,
+                        by: startSize * (value.magnification - 1),
+                        range: GalleryModel.thumbnailSizeRange
+                    )
+                }
+        )
+    }
+}
+
 /// Drag provider that hands Finder or another app a copy of `file`.
 /// The provider carries no file URL, so the original can never be moved.
 func photoDragProvider(for file: PhotoFile) -> NSItemProvider {

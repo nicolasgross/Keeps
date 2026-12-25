@@ -148,6 +148,7 @@ struct GalleryView: View {
             // Keep programmatic scroll-to-selection clear of the translucent
             // toolbar when navigating upward with the keyboard.
             .contentMargins(.top, 8, for: .scrollContent)
+            .modifier(ThumbnailPinch(model: model))
             .onChange(of: model.galleryCurrentShotID) { _, newID in
                 guard let newID else { return }
                 if reduceMotion {

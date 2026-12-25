@@ -11,7 +11,7 @@ struct KeepsHelpView: View {
         ("Space", "Keep or remove the selected photos"),
         ("Return or double-click", "Open the photo in the viewer"),
         ("Delete", "Remove the selected photos from Keeps (Keeps screen only)"),
-        ("⌘+ / ⌘-", "Make thumbnails larger or smaller"),
+        ("Pinch or ⌘+ / ⌘-", "Make thumbnails larger or smaller"),
         ("Drag a thumbnail out", "Copy the photo to Finder or another app"),
     ]
 
