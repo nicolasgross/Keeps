@@ -46,7 +46,7 @@ nonisolated enum PhotoImporterError: LocalizedError {
         case .libraryNotAvailable:
             "Photos access was not granted. Enable Keeps in System Settings > Privacy & Security > Photos, then try importing again."
         case .albumNotWritable(let title):
-            "Photos does not allow adding to the album “\(title)”. Choose another album."
+            "Photos doesn’t let other apps add to the album “\(title)”, for example because it is shared. Choose another album."
         case .importedAssetsNotFound:
             "The imported photos could not be found in the library."
         }
@@ -252,19 +252,12 @@ nonisolated enum PhotoImporter {
         )
     }
 
-    /// What is known about an existing album with the requested title.
-    struct AlbumCandidate: Equatable {
-        let isShared: Bool
-        let canAddPhotos: Bool
-    }
-
-    /// Picks the album to import into: the user's own album first, then a
-    /// shared one. Returns nil when a new album should be created, and throws
-    /// when albums with the title exist but none of them accepts photos.
-    static func albumIndex(among candidates: [AlbumCandidate], title: String) throws -> Int? {
-        if candidates.isEmpty { return nil }
-        if let own = candidates.firstIndex(where: { $0.canAddPhotos && !$0.isShared }) { return own }
-        if let shared = candidates.firstIndex(where: \.canAddPhotos) { return shared }
+    /// Picks the album to import into among those with the title, given which
+    /// of them accept photos. Returns nil when a new album should be created,
+    /// and throws when there are such albums but none of them accepts photos.
+    static func albumIndex(amongWritable areWritable: [Bool], title: String) throws -> Int? {
+        if areWritable.isEmpty { return nil }
+        if let index = areWritable.firstIndex(of: true) { return index }
         throw PhotoImporterError.albumNotWritable(title)
     }
 }
@@ -350,7 +343,8 @@ nonisolated struct SystemPhotoLibrary: PhotoImportLibrary {
     /// Every album of the user, including shared ones.
     private func albums() -> [PHAssetCollection] {
         var albums: [PHAssetCollection] = []
-        // Ask for shared albums explicitly as well, so they are always found.
+        // Photos accepts nothing for shared albums, but their titles must be
+        // known. Ask for them explicitly as well, so they are always found.
         for subtype in [PHAssetCollectionSubtype.any, .albumCloudShared] {
             PHAssetCollection.fetchAssetCollections(with: .album, subtype: subtype, options: nil)
                 .enumerateObjects { collection, _, _ in
@@ -366,12 +360,7 @@ nonisolated struct SystemPhotoLibrary: PhotoImportLibrary {
         let matches = albums().filter { PhotoImporter.trimmed($0.localizedTitle ?? "") == title }
         // Changing an album that doesn't permit it raises an exception, so
         // only albums that report support for adding are ever used.
-        let candidates = matches.map {
-            PhotoImporter.AlbumCandidate(
-                isShared: $0.assetCollectionSubtype == .albumCloudShared,
-                canAddPhotos: $0.canPerform(.addContent)
-            )
-        }
-        return try PhotoImporter.albumIndex(among: candidates, title: title).map { matches[$0] }
+        let areWritable = matches.map { $0.canPerform(.addContent) }
+        return try PhotoImporter.albumIndex(amongWritable: areWritable, title: title).map { matches[$0] }
     }
 }

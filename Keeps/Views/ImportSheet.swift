@@ -65,6 +65,12 @@ struct ImportSheet: View {
                     .accessibilityHidden(selection != .new)
             }
 
+            // Explains why shared albums are missing from the list.
+            Text("Photos doesn’t let other apps add to shared albums. Import into another album, then add the photos to the shared one in Photos.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) {

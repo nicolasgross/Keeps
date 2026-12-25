@@ -285,16 +285,11 @@ struct PhotoImportWorkflowTests {
         #expect(fake.album == ["a.mov"])
     }
 
-    @Test func choosesOwnAlbumThenSharedAlbum() throws {
-        typealias Album = PhotoImporter.AlbumCandidate
-        let own = Album(isShared: false, canAddPhotos: true)
-        let shared = Album(isShared: true, canAddPhotos: true)
-        let locked = Album(isShared: false, canAddPhotos: false)
-        #expect(try PhotoImporter.albumIndex(among: [], title: "T") == nil)
-        #expect(try PhotoImporter.albumIndex(among: [shared, own], title: "T") == 1)
-        #expect(try PhotoImporter.albumIndex(among: [locked, shared], title: "T") == 1)
+    @Test func choosesAnAlbumThatAcceptsPhotos() throws {
+        #expect(try PhotoImporter.albumIndex(amongWritable: [], title: "T") == nil)
+        #expect(try PhotoImporter.albumIndex(amongWritable: [false, true, true], title: "T") == 1)
         #expect(throws: PhotoImporterError.self) {
-            _ = try PhotoImporter.albumIndex(among: [locked], title: "T")
+            _ = try PhotoImporter.albumIndex(amongWritable: [false], title: "T")
         }
     }
 }
