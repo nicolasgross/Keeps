@@ -1,12 +1,17 @@
 name: Release
+run-name: Release ${{ inputs.title }}
 
-# Releases a commit on main with the message "release" or "release 2.0.0", once
-# its tests have passed. scripts/next-version.sh picks the version.
+# Started by the Tests workflow once a commit on main with the message "release"
+# or "release 2.0.0" has passed. scripts/next-version.sh picks the version.
 on:
-  workflow_run:
-    workflows: [Tests]
-    types: [completed]
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Release commit
+        required: true
+      title:
+        description: Version, for the title of the run
+        required: true
 
 permissions:
   contents: write
@@ -17,27 +22,20 @@ concurrency:
 
 jobs:
   release:
-    if: >
-      github.event.workflow_run.event == 'push'
-      && github.event.workflow_run.conclusion == 'success'
-      && (github.event.workflow_run.head_commit.message == 'release'
-      || startsWith(github.event.workflow_run.head_commit.message, 'release ')
-      || startsWith(github.event.workflow_run.head_commit.message, format('release{0}', fromJSON('"\n"'))))
     runs-on: xcode-27
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
-      MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ inputs.commit }}
           # The version depends on the tags and the commits since the last one.
           fetch-depth: 0
 
       - name: Set the version
         run: |
-          if ! version=$(scripts/next-version.sh "$MESSAGE" 2>&1); then
+          if ! version=$(scripts/next-version.sh "$(git log -1 --format=%B)" 2>&1); then
             echo "::error::$version"
             exit 1
           fi

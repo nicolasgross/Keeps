@@ -42,3 +42,31 @@ jobs:
           name: test-results
           path: ${{ runner.temp }}/Keeps.xcresult
           retention-days: 7
+
+  # A separate workflow, so that a failed release doesn't count as failed tests.
+  # Starting it from here keeps it from running for any other commit.
+  start-release:
+    name: Start the release
+    needs: test
+    if: >
+      github.event_name == 'push'
+      && (github.event.head_commit.message == 'release'
+      || startsWith(github.event.head_commit.message, 'release ')
+      || startsWith(github.event.head_commit.message, format('release{0}', fromJSON('"\n"'))))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MESSAGE: ${{ github.event.head_commit.message }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The version depends on the tags and the commits since the last one.
+          fetch-depth: 0
+      # The release workflow reports an impossible version.
+      - name: Start the release
+        run: |
+          title=$(scripts/next-version.sh "$MESSAGE") || title="of ${GITHUB_SHA::7}"
+          gh workflow run release.yml --ref main -f commit="$GITHUB_SHA" -f title="$title"
