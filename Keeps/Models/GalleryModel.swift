@@ -214,7 +214,9 @@ final class GalleryModel {
     // MARK: Saved Keeps
 
     /// Nil when Keeps are not persisted.
-    private let keepsStore: KeepsStore?
+    private var keepsStore: KeepsStore?
+    /// Set when the saved Keeps couldn't be read, until the user has seen it.
+    var unreadableKeeps: UnreadableKeeps?
     /// Contents of the store file.
     @ObservationIgnored private var savedKeeps: KeepsStore.Content = [:]
     /// Sources whose saved Keeps are in `pickedShots`. Only their entries are
@@ -312,8 +314,25 @@ final class GalleryModel {
         }
         let cutoff = Date.now.addingTimeInterval(-KeepsStore.retention)
         let folderKeys = Set(folderSources.map(KeepsStore.folderKey))
-        savedKeeps = (keepsStore?.load() ?? [:]).filter {
+        savedKeeps = loadSavedKeeps().filter {
             $0.value.lastSeen >= cutoff || folderKeys.contains($0.key)
+        }
+    }
+
+    /// Reads the Keeps file. One that can't be read is never overwritten: it is
+    /// set aside, or else nothing is saved until the next launch.
+    private func loadSavedKeeps() -> KeepsStore.Content {
+        guard let keepsStore else { return [:] }
+        do {
+            return try keepsStore.load()
+        } catch {
+            if let newURL = try? keepsStore.setAside() {
+                unreadableKeeps = UnreadableKeeps(fileURL: newURL, isSetAside: true)
+            } else {
+                unreadableKeeps = UnreadableKeeps(fileURL: keepsStore.fileURL, isSetAside: false)
+                self.keepsStore = nil
+            }
+            return [:]
         }
     }
 
@@ -1468,6 +1487,20 @@ final class GalleryModel {
                 "Exported \(result.exportedCount.counted("file")) to “\(result.destination.lastPathComponent)”."
             )
         }
+    }
+}
+
+/// A file of saved Keeps that couldn't be read.
+struct UnreadableKeeps {
+    let fileURL: URL
+    /// Whether it was renamed, so that Keeps can be saved again.
+    let isSetAside: Bool
+
+    var message: String {
+        let reason = "The file may be damaged or come from a newer version of Keeps."
+        return isSetAside
+            ? "\(reason) It was renamed to “\(fileURL.lastPathComponent)” and not changed. Keeps starts with an empty list."
+            : "\(reason) It was not changed. Keeps starts with an empty list, and won’t save it until the file is moved and Keeps is opened again."
     }
 }
 

@@ -38,10 +38,30 @@ nonisolated struct KeepsStore {
 
     let fileURL: URL
 
-    /// A missing or undecodable file loads as empty.
-    func load() -> Content {
-        guard let data = try? Data(contentsOf: fileURL) else { return [:] }
-        return (try? JSONDecoder().decode(Content.self, from: data)) ?? [:]
+    /// A missing file loads as empty. Throws when there is one that can't be
+    /// read, because it is damaged or from a newer version.
+    func load() throws -> Content {
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        }
+        return try JSONDecoder().decode(Content.self, from: data)
+    }
+
+    /// Renames a file that can't be read, so that saving doesn't overwrite it.
+    /// Returns its new location.
+    func setAside() throws -> URL {
+        let time = Date.now.formatted(
+            Date.ISO8601FormatStyle(timeZone: .current)
+                .year().month().day().dateTimeSeparator(.space)
+                .time(includingFractionalSeconds: false).timeSeparator(.omitted)
+        )
+        let newURL = fileURL.deletingLastPathComponent()
+            .appendingPathComponent("Keeps unreadable \(time).json")
+        try FileManager.default.moveItem(at: fileURL, to: newURL)
+        return newURL
     }
 
     func save(_ content: Content) throws {

@@ -53,8 +53,8 @@ struct KeepsStoreTests {
         #expect(restored)
     }
 
-    private func savedFileNames(_ store: KeepsStore) -> [String] {
-        store.load().values.flatMap(\.shots).flatMap(\.files).map(\.name).sorted()
+    private func savedFileNames(_ store: KeepsStore) throws -> [String] {
+        try store.load().values.flatMap(\.shots).flatMap(\.files).map(\.name).sorted()
     }
 
     private static let allNames = ["IMG_1.CR3", "IMG_1.JPG", "IMG_2.JPG"]
@@ -70,7 +70,7 @@ struct KeepsStoreTests {
         first.saveKeepsNow()
         first.selectVolume(nil)
 
-        let saved = try #require(fixture.store.load()[KeepsStore.folderKey(folder)])
+        let saved = try #require(try fixture.store.load()[KeepsStore.folderKey(folder)])
         #expect(Set(saved.shots.map(\.folder)) == ["", "DCIM/100"])
 
         let second = fixture.model()
@@ -156,13 +156,13 @@ struct KeepsStoreTests {
         #expect(model.pickedShots.isEmpty)
         #expect(model.selectedVolume == nil)
         model.saveKeepsNow()
-        #expect(savedFileNames(fixture.store) == Self.allNames)
+        #expect(try savedFileNames(fixture.store) == Self.allNames)
 
         // Another card at the same path gets none of them.
         model.updateVolumes([card], keys: [card: "volume:B"])
         model.saveKeepsNow()
         #expect(model.pickedShots.isEmpty)
-        #expect(savedFileNames(fixture.store) == Self.allNames)
+        #expect(try savedFileNames(fixture.store) == Self.allNames)
 
         // Swapped back without the list of volumes changing.
         model.updateVolumes([card], keys: [card: "volume:A"])
@@ -173,7 +173,7 @@ struct KeepsStoreTests {
         model.updateVolumes([card], keys: [card: "volume:B"])
         #expect(model.pickedShots.isEmpty)
         model.saveKeepsNow()
-        #expect(savedFileNames(fixture.store) == Self.allNames)
+        #expect(try savedFileNames(fixture.store) == Self.allNames)
         model.selectVolume(nil)
     }
 
@@ -192,7 +192,7 @@ struct KeepsStoreTests {
         second.restoreKeeps()
         _ = await keepAll(in: other, model: second)
         #expect(second.pickedCount == 2)
-        #expect(savedFileNames(fixture.store) == (Self.allNames + Self.allNames).sorted())
+        #expect(try savedFileNames(fixture.store) == (Self.allNames + Self.allNames).sorted())
         second.selectVolume(nil)
 
         try FileManager.default.moveItem(at: away, to: folder)
@@ -226,18 +226,18 @@ struct KeepsStoreTests {
         model.removeFolderSource(model.folderSources[0])
         undo.endUndoGrouping()
         model.saveKeepsNow()
-        #expect(fixture.store.load().isEmpty)
+        #expect(try fixture.store.load().isEmpty)
 
         undo.undo()
         let restored = await TestSupport.waitUntil { model.pickedCount == 2 }
         #expect(restored)
         model.saveKeepsNow()
-        #expect(savedFileNames(fixture.store) == Self.allNames)
+        #expect(try savedFileNames(fixture.store) == Self.allNames)
 
         undo.redo()
         model.saveKeepsNow()
         #expect(model.pickedShots.isEmpty)
-        #expect(fixture.store.load().isEmpty)
+        #expect(try fixture.store.load().isEmpty)
     }
 
     @Test func pulledCardThatIsAlsoAFolderSourceIsDeselectedAndRestoredInFull() async throws {
@@ -281,7 +281,7 @@ struct KeepsStoreTests {
         await restore(second, count: 2)
         #expect(second.pickedShots == Set(shots.map(\.id)))
         second.saveKeepsNow()
-        #expect(savedFileNames(fixture.store) == Self.allNames)
+        #expect(try savedFileNames(fixture.store) == Self.allNames)
     }
 
     @Test func rescanKeepsShotsOfSkippedFolders() async throws {
@@ -299,7 +299,7 @@ struct KeepsStoreTests {
         #expect(model.scanWarning != nil)
         #expect(model.pickedShots == Set(shots.map(\.id)))
         model.saveKeepsNow()
-        #expect(savedFileNames(fixture.store) == Self.allNames)
+        #expect(try savedFileNames(fixture.store) == Self.allNames)
         model.selectVolume(nil)
     }
 
@@ -318,11 +318,11 @@ struct KeepsStoreTests {
         model.updateVolumes([], keys: [:])
         model.removeImportedPicks(Set(pair.files.map(\.url)), requested: requested, references: references)
         model.saveKeepsNow()
-        #expect(savedFileNames(fixture.store) == single.files.map(\.url.lastPathComponent))
+        #expect(try savedFileNames(fixture.store) == single.files.map(\.url.lastPathComponent))
 
         model.removeImportedPicks(Set(single.files.map(\.url)), requested: requested, references: references)
         model.saveKeepsNow()
-        #expect(fixture.store.load().isEmpty)
+        #expect(try fixture.store.load().isEmpty)
     }
 
     @Test func missingFolderSourceHasADirectoryURL() throws {
@@ -350,7 +350,7 @@ struct KeepsStoreTests {
         let model = fixture.model()
         model.pickedShots = []
         model.saveKeepsNow()
-        #expect(Set(fixture.store.load().keys) == ["volume:recent", KeepsStore.folderKey(listed)])
+        #expect(try Set(fixture.store.load().keys) == ["volume:recent", KeepsStore.folderKey(listed)])
     }
 
     @Test func unpickingAndClearingRemoveTheEntry() async throws {
@@ -363,21 +363,63 @@ struct KeepsStoreTests {
         model.togglePick(shots[0])
         // Written by the delayed save, without asking for it.
         let shrunk = await TestSupport.waitUntil {
-            fixture.store.load().values.flatMap(\.shots).count == 1
+            (try? fixture.store.load())?.values.flatMap(\.shots).count == 1
         }
         #expect(shrunk)
         model.clearPicks()
         model.saveKeepsNow()
-        #expect(fixture.store.load().isEmpty)
+        #expect(try fixture.store.load().isEmpty)
         model.selectVolume(nil)
     }
 
-    @Test func undecodableFileLoadsAsEmpty() throws {
+    /// A file cut off in the middle, and one with an import mode that only a
+    /// newer version knows.
+    @Test(arguments: [
+        #"{"volume:card":{"lastSeen":0,"sho"#,
+        #"{"volume:card":{"lastSeen":0,"shots":[{"folder":"","baseName":"A","variant":"","files":[],"mode":"new"}]}}"#,
+    ])
+    func anUnreadableFileIsSetAsideInsteadOfOverwritten(contents: String) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try TestSupport.writeFile(at: fixture.store.fileURL, contents: contents)
+
+        let model = fixture.model()
+        let file = try #require(model.unreadableKeeps)
+        #expect(file.isSetAside)
+        #expect(file.message.contains(file.fileURL.lastPathComponent))
+        let shots = await keepAll(in: try fixture.makePhotos(), model: model)
+        #expect(shots.count == 2)
+        #expect(try String(contentsOf: file.fileURL, encoding: .utf8) == contents)
+        #expect(try savedFileNames(fixture.store) == Self.allNames)
+        #expect(fixture.model().unreadableKeeps == nil)
+        model.selectVolume(nil)
+    }
+
+    @Test func anUnreadableFileThatCannotBeRenamedStaysAsItIs() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
         try TestSupport.writeFile(at: fixture.store.fileURL, contents: "not json")
-        #expect(fixture.store.load().isEmpty)
-        #expect(fixture.model().pickedShots.isEmpty)
+        let folder = fixture.store.fileURL.deletingLastPathComponent()
+        func setPermissions(_ permissions: Int) throws {
+            try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: folder.path)
+        }
+        try setPermissions(0o500)
+        defer { try? setPermissions(0o700) }
+
+        let model = fixture.model()
+        #expect(model.unreadableKeeps?.isSetAside == false)
+        // Even once saving would work again.
+        try setPermissions(0o700)
+        _ = await keepAll(in: try fixture.makePhotos(), model: model)
+        #expect(try String(contentsOf: fixture.store.fileURL, encoding: .utf8) == "not json")
+        model.selectVolume(nil)
+    }
+
+    @Test func aMissingFileIsNoProblem() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        #expect(try fixture.store.load().isEmpty)
+        #expect(fixture.model().unreadableKeeps == nil)
     }
 
     /// `MyApp` relies on this to leave the user's Keeps alone under test.

@@ -107,6 +107,25 @@ struct ContentView: View {
         )) {
             TransferSheet(model: model)
         }
+        .alert(
+            "Your saved Keeps couldn’t be read",
+            isPresented: Binding(
+                get: { model.unreadableKeeps != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        model.unreadableKeeps = nil
+                    }
+                }
+            ),
+            presenting: model.unreadableKeeps
+        ) { file in
+            Button("OK", role: .cancel) {}
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([file.fileURL])
+            }
+        } message: { file in
+            Text(file.message)
+        }
         .onAppear {
             model.startMonitoring()
             model.undoManager = undoManager
