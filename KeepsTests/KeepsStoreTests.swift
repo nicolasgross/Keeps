@@ -248,10 +248,14 @@ struct KeepsStoreTests {
         model.updateVolumes([card], keys: [card: "volume:A"])
         _ = await keepAll(in: card, model: model)
 
+        // The folder disappears with the card.
+        let pulled = fixture.root.appendingPathComponent("Pulled")
+        try FileManager.default.moveItem(at: card, to: pulled)
         model.updateVolumes([], keys: [:])
         #expect(model.selectedVolume == nil)
         #expect(model.shots.isEmpty)
 
+        try FileManager.default.moveItem(at: pulled, to: card)
         model.updateVolumes([card], keys: [card: "volume:A"])
         let restored = await TestSupport.waitUntil { model.pickedShotList.count == 2 }
         #expect(restored)

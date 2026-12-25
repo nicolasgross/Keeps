@@ -454,7 +454,22 @@ final class GalleryModel {
         return (above.reversed() + folderSources[index...]).first { !isFolderMissing($0) }
     }
 
-    /// Undo of `removeFolderSource`: puts the folder back without selecting it.
+    /// Shows the first available card or folder in the sidebar when none is
+    /// selected, so the start screen only appears when there is nothing to show.
+    /// The Keeps screen stays open.
+    private func selectFirstSourceIfNeeded() {
+        guard selectedVolume == nil, !showingSelectedPhotos else { return }
+        let first = (volumes + folderSources).first { source in
+            // Reading from a card would keep it from being ejected.
+            !ejectingVolumes.contains { isFolder(source.path, onVolume: $0) } && !isFolderMissing(source)
+        }
+        if let first {
+            selectVolume(first)
+        }
+    }
+
+    /// Undo of `removeFolderSource`: puts the folder back, and only selects it
+    /// when nothing else is selected.
     private func restoreFolderSource(
         _ url: URL,
         at index: Int,
@@ -471,6 +486,7 @@ final class GalleryModel {
         modeOverrides.merge(overrides) { _, saved in saved }
         // A folder that was never restored has no picks to put back yet.
         restoreKeeps()
+        selectFirstSourceIfNeeded()
 
         undoManager?.registerUndo(withTarget: self) { model in
             model.removeFolderSource(url)
@@ -646,7 +662,10 @@ final class GalleryModel {
     func updateVolumes(_ newVolumes: [URL], keys: [URL: String]) {
         // Also when no card changed: drives holding folder sources are not
         // candidate volumes.
-        defer { restoreKeeps() }
+        defer {
+            restoreKeeps()
+            selectFirstSourceIfNeeded()
+        }
         guard newVolumes != volumes || keys != volumeKeys else { return }
         // A different card at the same path counts as ejected and inserted.
         let swapped = volumes.filter { newVolumes.contains($0) && keys[$0] != volumeKeys[$0] }
@@ -675,13 +694,6 @@ final class GalleryModel {
             shotDates = shotDates.filter { !ejectedVolumes.contains($0.key.source) }
             undoManager?.removeAllActions(withTarget: self)
             pruneGallerySelection(previousOrder: previousOrder)
-        }
-
-        // Open a camera card automatically when nothing is selected,
-        // so inserting the SD card is all the user has to do.
-        if selectedVolume == nil,
-           let camera = newVolumes.first(where: CardScanner.isCameraVolume) {
-            selectVolume(camera)
         }
     }
 
@@ -716,6 +728,8 @@ final class GalleryModel {
 
     /// Card waiting for confirmation before ejecting, because picks come from it.
     var ejectConfirmation: URL?
+    /// Cards that macOS is ejecting right now.
+    private var ejectingVolumes: Set<URL> = []
 
     /// Ejects a card right away, or asks first when picks come from it.
     func requestEject(_ volume: URL) {
@@ -732,8 +746,10 @@ final class GalleryModel {
     func eject(_ volume: URL) {
         guard !isTransferring else { return }
         ejectConfirmation = nil
+        ejectingVolumes.insert(volume)
         if selectedVolume == volume {
             selectVolume(nil)
+            selectFirstSourceIfNeeded()
         }
         closeViewer(onVolume: volume)
         FileManager.default.unmountVolume(
@@ -748,9 +764,14 @@ final class GalleryModel {
                         kind: .warning
                     )
                 }
+                self?.ejectingVolumes.remove(volume)
                 self?.refreshVolumes()
             }
         }
+    }
+
+    private func isFolder(_ folder: String, onVolume volume: URL) -> Bool {
+        KeepsStore.relativePath(of: folder, in: KeepsStore.rootPath(of: volume)) != nil
     }
 
     /// Closes the viewer when the shot it shows lies on `volume`, also from the
@@ -758,7 +779,7 @@ final class GalleryModel {
     func closeViewer(onVolume volume: URL) {
         guard openShotID != nil,
               let folder = commandShots.first?.id.folder,
-              KeepsStore.relativePath(of: folder, in: KeepsStore.rootPath(of: volume)) != nil else { return }
+              isFolder(folder, onVolume: volume) else { return }
         openShotID = nil
     }
 

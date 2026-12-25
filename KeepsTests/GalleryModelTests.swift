@@ -1021,6 +1021,64 @@ struct GalleryModelTests {
         #expect(model.selectedVolume == nil)
     }
 
+    @Test func theFirstAvailableSourceIsSelectedByItself() throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let root = try TestSupport.makeTemporaryDirectory("FirstSource")
+        defer { TestSupport.remove(root) }
+        let sources = ["Card", "A", "B"].map { root.appendingPathComponent($0, isDirectory: true) }
+        for source in sources {
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        }
+        let (card, a, b) = (sources[0], sources[1], sources[2])
+        let missing = root.appendingPathComponent("Missing", isDirectory: true)
+        defaults.set([missing, a, b].map(\.path), forKey: "folderSources")
+
+        /// Launches Keeps with these cards inserted.
+        func launch(cards: [URL]) -> GalleryModel {
+            let model = GalleryModel(defaults: defaults)
+            model.updateVolumes(cards, keys: Dictionary(uniqueKeysWithValues: cards.map { ($0, $0.path) }))
+            return model
+        }
+        // Cards come first in the sidebar.
+        let withCard = launch(cards: [card])
+        #expect(withCard.selectedVolume == card)
+        // Once the card is gone, the first folder that exists.
+        withCard.updateVolumes([], keys: [:])
+        #expect(withCard.selectedVolume == a)
+        withCard.selectVolume(nil)
+
+        let model = launch(cards: [])
+        #expect(model.selectedVolume == a)
+        // A new card doesn't take over from an open folder.
+        model.selectVolume(b)
+        model.updateVolumes([card], keys: [card: "card"])
+        #expect(model.selectedVolume == b)
+        // The Keeps screen stays open.
+        model.selectVolume(nil)
+        model.showingSelectedPhotos = true
+        model.updateVolumes([], keys: [:])
+        #expect(model.showingSelectedPhotos)
+        #expect(model.selectedVolume == nil)
+    }
+
+    @Test func undoingTheRemovalOfTheOnlyFolderOpensIt() throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory("OnlyFolder")
+        defer { TestSupport.remove(folder) }
+        let model = GalleryModel(defaults: defaults)
+        let undo = TestSupport.makeUndoManager()
+        model.undoManager = undo
+        model.addFolderSources([folder])
+
+        TestSupport.undoStep(undo) { model.removeFolderSource(folder) }
+        #expect(model.selectedVolume == nil)
+        undo.undo()
+        #expect(model.selectedVolume == folder)
+        model.selectVolume(nil)
+    }
+
     @Test func removingASourceDropsOverridesOfUnpickedShots() {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

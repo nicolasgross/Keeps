@@ -467,6 +467,33 @@ struct ViewerTests {
         #expect(model.galleryCurrentShotID == nil)
     }
 
+    /// As a click into the empty part of the sidebar does.
+    @Test func deselectingInTheSidebarKeepsTheFolderOpen() async throws {
+        let (defaults, suiteName) = TestSupport.makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let folder = try TestSupport.makeTemporaryDirectory()
+        defer { TestSupport.remove(folder) }
+        let model = try await makeModel(showing: ["A"], in: folder, defaults: defaults)
+        let window = makeWindow(ContentView(model: model))
+        defer { window.close() }
+        await settle()
+
+        let sidebar = try #require(window.contentView?.firstSubview(of: NSTableView.self))
+        let row = sidebar.selectedRow
+        #expect(row >= 0)
+        sidebar.deselectAll(nil)
+        await settle()
+        #expect(model.selectedVolume == folder)
+        #expect(sidebar.selectedRow == row)
+
+        // Without anything to show, no row is selected in its place.
+        model.removeFolderSource(folder)
+        await settle()
+        #expect(model.selectedVolume == nil)
+        #expect(!model.showingSelectedPhotos)
+        #expect(sidebar.selectedRow == -1)
+    }
+
     @Test func theImportSheetNeedsOnlyReturn() async throws {
         let (defaults, suiteName) = TestSupport.makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

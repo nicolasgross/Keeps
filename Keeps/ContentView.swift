@@ -7,6 +7,8 @@ struct ContentView: View {
     private enum SidebarSelection: Hashable {
         case source(URL)
         case selectedPhotos
+        /// The start screen, which no row stands for.
+        case nothing
     }
 
     @Bindable var model: GalleryModel
@@ -308,13 +310,14 @@ struct ContentView: View {
     }
 
     /// Maps sidebar selection to either the overview or a card/folder source.
-    private var sidebarSelection: Binding<SidebarSelection?> {
+    /// Not optional, so a click below the rows keeps the selection.
+    private var sidebarSelection: Binding<SidebarSelection> {
         Binding(
             get: {
                 if model.showingSelectedPhotos {
                     return .selectedPhotos
                 }
-                return model.selectedVolume.map(SidebarSelection.source)
+                return model.selectedVolume.map(SidebarSelection.source) ?? .nothing
             },
             set: { newValue in
                 switch newValue {
@@ -323,9 +326,8 @@ struct ContentView: View {
                 case .source(let url):
                     model.showingSelectedPhotos = false
                     model.selectVolume(url)
-                case nil:
-                    model.showingSelectedPhotos = false
-                    model.selectVolume(nil)
+                case .nothing:
+                    break
                 }
             }
         )
@@ -346,7 +348,7 @@ struct ContentView: View {
             ContentUnavailableView {
                 Label("Insert SD Card", systemImage: "sdcard")
             } description: {
-                Text("Insert an SD card or add a folder.\nYour photos and videos will appear here, ready to keep and import.")
+                Text("Insert an SD card or add a folder.\nYour photos and videos will appear here.")
             } actions: {
                 Button("Add Folder…") {
                     chooseFolder()
