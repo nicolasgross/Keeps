@@ -44,7 +44,15 @@ jobs:
 
       # Also writes the version and checksum into the Homebrew cask.
       - name: Build the DMG
-        run: scripts/make-dmg.sh
+        env:
+          SIGNING_CERTIFICATE: ${{ secrets.SIGNING_CERTIFICATE }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [[ -z "$SIGNING_CERTIFICATE" || -z "$SIGNING_PASSWORD" ]]; then
+            echo "::error::The secrets SIGNING_CERTIFICATE and SIGNING_PASSWORD are missing."
+            exit 1
+          fi
+          scripts/make-dmg.sh
 
       # Main may have moved on since the release commit, hence the merge.
       - name: Commit and tag the version

@@ -2,10 +2,16 @@
 # Builds Keeps and packs it into build/Keeps-<version>.dmg for a GitHub release.
 # Also writes the version and checksum of the DMG into the Homebrew cask.
 #
-# The app gets an ad-hoc signature: it is not notarized, and it does not contain
-# the email address that an "Apple Development" certificate would add.
+# Releases are signed with the certificate "Keeps", which GitHub passes in
+# SIGNING_CERTIFICATE (a base64 .p12 file) and SIGNING_PASSWORD. Without it, the
+# app gets an ad-hoc signature. Either way, it is not notarized, and it does not
+# contain the email address that an "Apple Development" certificate would add.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# Fingerprint of the certificate, valid until December 25, 2031. macOS knows the
+# app by it: with another one, users have to grant all permissions again.
+signer=D0F06B91CA8839D0B40B11C1B80364AED9075B02
 
 # The command line tools alone cannot build an app.
 if [[ -z "${DEVELOPER_DIR:-}" && "$(xcode-select -p)" == */CommandLineTools ]]; then
@@ -27,6 +33,20 @@ if ! xcodebuild build \
 fi
 
 app="$work/derived/Build/Products/Release/Keeps.app"
+if [[ -n "${SIGNING_CERTIFICATE:-}" ]]; then
+    # A keychain of its own, which is deleted with the other temporary files.
+    keychain="$work/signing.keychain-db"
+    keychain_password=$(uuidgen)
+    base64 --decode <<< "$SIGNING_CERTIFICATE" > "$work/signing.p12"
+    security create-keychain -p "$keychain_password" "$keychain"
+    security unlock-keychain -p "$keychain_password" "$keychain"
+    security import "$work/signing.p12" -k "$keychain" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign > /dev/null
+    # Lets codesign use the key without asking.
+    security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+    codesign --force --sign "$signer" --keychain "$keychain" --timestamp=none \
+        --options runtime --preserve-metadata=identifier,entitlements "$app"
+    echo "Signed with the certificate"
+fi
 codesign --verify --deep --strict "$app"
 version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
 
