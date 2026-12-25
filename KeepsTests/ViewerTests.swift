@@ -151,12 +151,14 @@ struct ViewerTests {
         #expect(await TestSupport.waitUntil { sidebar.isHidden })
         await settle()
         model.openShotID = nil
+        // With Reduce Motion, as on GitHub, the sidebar appears without a slide.
+        let slides = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         var overflow: CGFloat = 0
         var slideWidths: Set<CGFloat> = []
         #expect(await TestSupport.waitUntil {
             overflow = max(overflow, detail.frame.maxX - window.frame.width)
             slideWidths.insert(sidebar.frame.width)
-            return !sidebar.isHidden && sidebar.frame.width >= 180 && slideWidths.count > 2
+            return !sidebar.isHidden && sidebar.frame.width >= 180 && (slideWidths.count > 2 || !slides)
         })
         #expect(overflow <= 1)
     }
@@ -643,7 +645,12 @@ struct ViewerTests {
         }
         let window = makeWindow(ContentView(model: model))
         defer { window.close() }
-        window.setContentSize(window.contentMinSize)
+        var size = window.contentMinSize
+        // Without a trackpad, macOS shows scroll bars that take up space.
+        if NSScroller.preferredScrollerStyle == .legacy {
+            size.width += NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        }
+        window.setContentSize(size)
 
         #expect(await TestSupport.waitUntil { thumbnailsPerRow(in: window) == 4 })
         model.showingSelectedPhotos = true
