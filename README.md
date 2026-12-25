@@ -56,7 +56,13 @@ Open `Keeps.xcodeproj` in Xcode 27 or later, choose your team under Signing & Ca
 
 To create a DMG, run `scripts/make-dmg.sh`.
 
-To release a version, set it in Xcode and push that change to `main` with the commit message `release <version>`, such as `release 1.1`. Once the tests pass, GitHub builds the DMG, publishes it as the latest release and updates the Homebrew cask.
+To release a version, push a commit with the message `release` to `main`:
+
+```bash
+git commit --allow-empty -m "release"
+```
+
+Once the tests pass, GitHub picks the version, builds the DMG, publishes it as the latest release and updates the Homebrew cask. The version goes from 1.0.0 to 1.1.0 if a commit since the last release starts with `feat:`, otherwise to 1.0.1. To choose it yourself, write `release 2.0.0`.
 
 ## License
 
