@@ -1,0 +1,36 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Only the newest state of a pull request matters. Pushes to main always finish,
+# because a release waits for its own tests.
+concurrency:
+  group: tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        # Signed ad hoc, because the runner has no certificate.
+        run: >
+          xcodebuild test
+          -project Keeps.xcodeproj -scheme Keeps -destination 'platform=macOS'
+          -resultBundlePath "$RUNNER_TEMP/Keeps.xcresult"
+          CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+      - name: Keep the results of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: ${{ runner.temp }}/Keeps.xcresult
+          retention-days: 7
