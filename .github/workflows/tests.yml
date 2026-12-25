@@ -27,6 +27,14 @@ jobs:
           -project Keeps.xcodeproj -scheme Keeps -destination 'platform=macOS'
           -resultBundlePath "$RUNNER_TEMP/Keeps.xcresult"
           CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+      # Shows the number of passed tests and every failure on the page of the run.
+      - name: Report the results
+        if: success() || failure()
+        run: |
+          summary="$RUNNER_TEMP/summary.json"
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Keeps.xcresult" > "$summary"
+          jq -r '"\(.passedTests) of \(.totalTestCount) tests passed"' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.testFailures[] | "\(.testName): \(.failureText)" | gsub("%"; "%25") | gsub("\n"; "%0A") | "::error::\(.)"' "$summary"
       - name: Keep the results of failed tests
         if: failure()
         uses: actions/upload-artifact@v7
